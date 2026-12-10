@@ -37,16 +37,30 @@ async function assertTypeChecks(directory, source) {
 test("strict objects validate request and response fields while preserving explicit maps and bare objects", async (context) => {
   const output = await workspace(context);
   await generate({ input: strictInput, output, objects: "strict" });
-  const { ObjectsSchema, TreeSchema } = await jiti.import(path.join(output, "index.ts"));
+  const { createApiClient, ObjectsSchema, TreeSchema } = await jiti.import(path.join(output, "index.ts"));
   const input = {
     total: 1,
     data: [{ id: "item" }],
     free: { name: "free", extra: true },
     lookup: { count: 1 },
     bare: { extra: true },
+    empty: { extra: true },
     closed: { name: "closed" },
   };
   assert.deepEqual(ObjectsSchema.getPageSchema.parse(input), input);
+  assert.equal(ObjectsSchema.getPageQuerySchema.safeParse({ unknown: true }).success, false);
+  const client = createApiClient(transport(200, JSON.stringify(input)), {
+    baseURL: "https://example.test",
+    validateRequests: true,
+  });
+  assert.deepEqual(
+    await client.objects.getPage({
+      body: { id: "item" },
+      headers: { "x-doc": "header" },
+      cookies: { custom: "cookie" },
+    }),
+    input,
+  );
   assert.equal(ObjectsSchema.getPageSchema.safeParse({ ...input, extra: true }).success, false);
   assert.equal(ObjectsSchema.getPageSchema.safeParse({ ...input, data: [{ id: "item", extra: true }] }).success, false);
   assert.equal(ObjectsSchema.getPageSchema.safeParse({ ...input, lookup: { count: "one" } }).success, false);
@@ -55,8 +69,19 @@ test("strict objects validate request and response fields while preserving expli
   assert.deepEqual(ObjectsSchema.getConflictingSchema.parse({ value: 3, extra: true }), { value: 3, extra: true });
   assert.equal(ObjectsSchema.getConflictingSchema.safeParse({ value: 10 }).success, false);
   assert.equal(ObjectsSchema.getNonObjectSiblingSchema.safeParse({ id: "item" }).success, false);
+  const overlap = { details: { left: "a", right: "b" } };
+  assert.deepEqual(ObjectsSchema.getOverlapSchema.parse(overlap), overlap);
+  assert.equal(
+    ObjectsSchema.getOverlapSchema.safeParse({ details: { ...overlap.details, extra: true } }).success,
+    false,
+  );
   assert.deepEqual(TreeSchema.parse({ id: "root", child: { id: "child" } }), { id: "root", child: { id: "child" } });
   assert.equal(TreeSchema.safeParse({ id: "root", child: { id: "child", extra: true } }).success, false);
+  assert.deepEqual(ObjectsSchema.getFallbackTreeSchema.parse({ id: "root", extra: true }), { id: "root", extra: true });
+  assert.equal(
+    ObjectsSchema.getFallbackTreeSchema.safeParse({ id: "root", child: { id: "child", extra: true } }).success,
+    false,
+  );
   assert.match(await readFile(path.join(output, "components.ts"), "utf8"), /z\.core\.\$strict/);
   await assertTypeChecks(
     output,
@@ -67,6 +92,25 @@ type Fields = Expect<string extends keyof NonNullable<Tree> ? false : true>;
 type Child = Expect<NonNullable<Tree>["child"] extends Tree | undefined ? true : false>;
 `,
   );
+});
+
+test("strict allOf fallbacks keep nested objects strict and report the location", async (context) => {
+  const output = await workspace(context);
+  let stderr = "";
+  const code = await runCli(["generate", strictInput, "--strict-objects", "--path", "/fallback", "-o", output], {
+    stdout: { write() {} },
+    stderr: {
+      write(message) {
+        stderr += message;
+      },
+    },
+  });
+  assert.equal(code, 0, stderr);
+  const { ObjectsSchema } = await jiti.import(path.join(output, "index.ts"));
+  const valid = { extra: true, data: [{ id: "known" }] };
+  assert.deepEqual(ObjectsSchema.getFallbackSchema.parse(valid), valid);
+  assert.equal(ObjectsSchema.getFallbackSchema.safeParse({ data: [{ id: "known", extra: true }] }).success, false);
+  assert.match(stderr, /Warning: GET \/fallback response 200 .*allOf.*intersection/i);
 });
 
 test("config and CLI set strict objects independently of lenient operation filtering", async (context) => {
@@ -188,22 +232,77 @@ type Success = Expect<Equal<DevicesSchema.GetDeviceResponse, string>>;
   assert.equal(await client(200, '"ready"').getDevice(), "ready");
 });
 
-test("lenient generation skips operations with unsupported error schemas", async (context) => {
+test("unsupported error statuses leave the operation and its other error schemas usable", async (context) => {
   const directory = await workspace(context);
   const doc = parse(await readFile(fixture("error-responses.yaml"), "utf8"));
-  doc.paths["/status"].get.responses["404"] = {
+  doc.openapi = "3.1.0";
+  doc.components.schemas.BadCycle = { type: "array", items: { $ref: "#/components/schemas/BadCycle" } };
+  const responses = doc.paths["/status"].get.responses;
+  responses["404"] = {
     description: "Unsupported schema",
+    content: {
+      "application/json": { schema: { not: { type: "string" } } },
+      "application/problem+json": { schema: { type: "integer" } },
+    },
+  };
+  for (const [status, schema] of [
+    [405, true],
+    [406, false],
+  ]) {
+    responses[status] = { description: "Boolean schema", content: { "application/json": { schema } } };
+  }
+  responses["409"] = {
+    description: "Unsupported component",
+    content: { "application/json": { schema: { $ref: "#/components/schemas/BadCycle" } } },
+  };
+  responses["500"] = {
+    description: "Valid schema",
+    content: { "application/json": { schema: { type: "string" } } },
+  };
+  responses["4XX"] = {
+    description: "Valid client-error range",
+    content: { "application/json": { schema: { type: "integer" } } },
+  };
+  responses["5XX"] = {
+    description: "Unsupported server-error range",
     content: { "application/json": { schema: { not: { type: "string" } } } },
+  };
+  responses.default = {
+    description: "Valid default",
+    content: { "application/json": { schema: { type: "boolean" } } },
+  };
+  doc.paths["/status-only"] = {
+    get: {
+      tags: ["devices"],
+      operationId: "getStatusOnly",
+      responses: { 204: responses["204"], 404: responses["404"] },
+    },
   };
   const input = path.join(directory, "input.json");
   await writeFile(input, JSON.stringify(doc));
-  const result = await generate({ input, output: path.join(directory, "api"), strict: false });
-  assert.equal(result.operationCount, 2);
-  assert.deepEqual(
-    result.skipped.map(({ operation }) => operation),
-    ["GET /status"],
-  );
-  assert.match(result.skipped[0].reason, /error response 404.*not schemas are not supported/);
+
+  for (const strict of [true, false]) {
+    const output = path.join(directory, String(strict));
+    const result = await generate({ input, output, strict });
+    assert.equal(result.operationCount, 4);
+    assert.deepEqual(result.skipped, []);
+    const { createApiClient, DevicesSchema } = await jiti.import(path.join(output, "index.ts"));
+    assert.deepEqual(Object.keys(DevicesSchema.getStatusErrorSchemas), ["500", "4XX", "default"]);
+    assert.ok(!("getStatusOnlyErrorSchemas" in DevicesSchema));
+    const components = await readFile(path.join(output, "components.ts"), "utf8");
+    assert.doesNotMatch(components, /BadCycleSchema/);
+    const client = createApiClient(transport(404, '{"legacy":true}'), { baseURL: "https://example.test" });
+    await assert.rejects(client.devices.getStatus(), { name: "ApiHttpError", body: { legacy: true } });
+    await assert.rejects(client.devices.getStatusOnly(), { name: "ApiHttpError", body: { legacy: true } });
+    for (const status of [405, 406]) {
+      const booleanError = createApiClient(transport(status, '"legacy"'), { baseURL: "https://example.test" });
+      await assert.rejects(booleanError.devices.getStatus(), { name: "ApiHttpError", body: "legacy" });
+    }
+    const serverError = createApiClient(transport(503, '"legacy"'), { baseURL: "https://example.test" });
+    await assert.rejects(serverError.devices.getStatus(), { name: "ApiHttpError", body: "legacy" });
+    const exactError = createApiClient(transport(500, "false"), { baseURL: "https://example.test" });
+    await assert.rejects(exactError.devices.getStatus(), ResponseValidationError);
+  }
 });
 
 test("validated API errors carry the schema's parsed output", async () => {

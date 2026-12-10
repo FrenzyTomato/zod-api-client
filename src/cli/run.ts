@@ -121,6 +121,7 @@ export const runCli = async (args: string[], dependencies: CliDependencies = {})
     for (const { operation, reason } of result.skipped) {
       stderr.write(`Skipped ${operation}: ${reason}\n`);
     }
+    for (const warning of result.warnings ?? []) stderr.write(`Warning: ${warning}\n`);
     const skippedNote = result.skipped.length > 0 ? `, skipped ${result.skipped.length}` : "";
     stdout.write(`Generated ${result.operationCount} operations in ${config.output}${skippedNote}\n`);
     return 0;

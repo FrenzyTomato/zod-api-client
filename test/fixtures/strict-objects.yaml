@@ -5,6 +5,10 @@ paths:
     post:
       tags: [objects]
       operationId: getPage
+      parameters:
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: X-Doc, in: header, schema: { type: string } }
+        - { name: session, in: cookie, schema: { type: string } }
       requestBody:
         required: true
         content:
@@ -25,7 +29,61 @@ paths:
                       free: { type: object, additionalProperties: true, properties: { name: { type: string } } }
                       lookup: { type: object, additionalProperties: { type: integer } }
                       bare: { type: object }
+                      empty: { type: object, properties: {} }
                       closed: { type: object, additionalProperties: false, properties: { name: { type: string } } }
+  /fallback:
+    get:
+      tags: [objects]
+      operationId: getFallback
+      responses:
+        "200":
+          description: A page with conflicting root definitions
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Base"
+                  - type: object
+                    properties:
+                      data: { type: array, maxItems: 2, items: { $ref: "#/components/schemas/Item" } }
+  /fallback-tree:
+    get:
+      tags: [objects]
+      operationId: getFallbackTree
+      responses:
+        "200":
+          description: An intersection of recursive components
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Tree"
+                  - $ref: "#/components/schemas/OtherTree"
+  /overlap:
+    get:
+      tags: [objects]
+      operationId: getOverlap
+      responses:
+        "200":
+          description: Overlapping compatible object properties
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - type: object
+                    required: [details]
+                    properties:
+                      details:
+                        type: object
+                        required: [left]
+                        properties: { left: { type: string } }
+                  - type: object
+                    required: [details]
+                    properties:
+                      details:
+                        type: object
+                        required: [right]
+                        properties: { right: { type: string } }
   /conflicting:
     get:
       tags: [objects]
@@ -71,6 +129,10 @@ components:
       type: object
       required: [total]
       properties: { total: { type: integer } }
+    Base:
+      type: object
+      properties:
+        data: { type: array, items: { type: object } }
     Item:
       type: object
       required: [id]
@@ -82,3 +144,9 @@ components:
       properties:
         id: { type: string }
         child: { $ref: "#/components/schemas/Tree" }
+    OtherTree:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, minLength: 1 }
+        twig: { $ref: "#/components/schemas/OtherTree" }

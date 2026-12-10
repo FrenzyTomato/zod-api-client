@@ -56,17 +56,21 @@ const renderUnion = (schemas: RenderedSchema[]): RenderedSchema => {
   );
 };
 
-const renderIntersection = (schemas: RenderedSchema[]): RenderedSchema => {
+const renderIntersection = (schemas: RenderedSchema[], preserveNestedIssues = false): RenderedSchema => {
   const members = unique(schemas.filter((schema) => !schema.unconstrained));
   if (members.length === 0) return unknownSchema();
-  return members.slice(1).reduce(
+  if (members.length === 1) return members[0];
+  const operands = preserveNestedIssues
+    ? members.map((member) => ({ ...member, expression: `${member.expression}.check(preserveNestedObjectIssues)` }))
+    : members;
+  return operands.slice(1).reduce(
     (left, right) =>
       withReferences(
         `z.intersection(${left.expression}, ${right.expression})`,
         [left, right],
         (typeOf) => `z.ZodIntersection<${typeOf(left)}, ${typeOf(right)}>`,
       ),
-    members[0],
+    operands[0],
   );
 };
 
@@ -90,6 +94,7 @@ const renderConstant = (value: unknown, location: string): string => {
 
 export interface RenderOptions {
   objects?: ObjectMode;
+  onAllOfFallback?: (location: string) => void;
   resolveReference?: (ref: string) => Schema | undefined;
   binaryAsFile?: boolean;
   reference?: (ref: string, binaryAsFile?: boolean) => string | undefined;
@@ -205,6 +210,7 @@ const renderObject = (
   location: string,
   stack: Set<OpenAPIV3.SchemaObject>,
   options: RenderOptions,
+  looseObject = false,
 ): RenderedSchema => {
   const required = new Set(schema.required ?? []);
   const typeOf = (schema: RenderedSchema): string =>
@@ -236,7 +242,8 @@ const renderObject = (
   let expression = `z.object(${fields})`;
   let additional: RenderedSchema | undefined;
   const strict = schema.additionalProperties === false ||
-    (options.objects === "strict" && schema.additionalProperties === undefined && schema.properties !== undefined);
+    (!looseObject && options.objects === "strict" && schema.additionalProperties === undefined &&
+      Object.keys(schema.properties ?? {}).length > 0);
   if (strict) {
     expression = hasGetters ? `z.strictObject(${fields})` : `${expression}.strict()`;
   } else if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
@@ -297,6 +304,7 @@ const renderComposition = (
   location: string,
   stack: Set<OpenAPIV3.SchemaObject>,
   options: RenderOptions,
+  looseObject: boolean,
 ): RenderedSchema | undefined => {
   const parts: RenderedSchema[] = [];
   const renderMembers = (
@@ -310,18 +318,25 @@ const renderComposition = (
         `${location}.${keyword}[${index}]`,
         stack,
         options,
+        looseObject || keyword === "allOf",
       ),
     );
   };
 
   if (schema.oneOf) parts.push(renderUnion(renderMembers(schema.oneOf, "oneOf")));
   if (schema.anyOf) parts.push(renderUnion(renderMembers(schema.anyOf, "anyOf")));
-  if (schema.allOf) parts.push(renderIntersection(renderMembers(schema.allOf, "allOf")));
+  if (schema.allOf) parts.push(renderIntersection(renderMembers(schema.allOf, "allOf"), options.objects === "strict"));
   if (parts.length === 0) return undefined;
 
   const { oneOf: _oneOf, anyOf: _anyOf, allOf: _allOf, nullable: _nullable, ...sibling } = schema;
-  parts.push(renderSchemaInternal(sibling as OpenAPIV3.SchemaObject, `${location}.siblingConstraints`, stack, options));
-  return renderIntersection(parts);
+  parts.push(renderSchemaInternal(
+    sibling as OpenAPIV3.SchemaObject,
+    `${location}.siblingConstraints`,
+    stack,
+    options,
+    looseObject || Boolean(schema.allOf),
+  ));
+  return renderIntersection(parts, options.objects === "strict");
 };
 
 const renderSchemaInternal = (
@@ -329,19 +344,30 @@ const renderSchemaInternal = (
   location: string,
   stack: Set<OpenAPIV3.SchemaObject>,
   options: RenderOptions,
+  looseObject = false,
 ): RenderedSchema => {
+  if (!schema || typeof schema !== "object") throw new Error(`${location}: unsupported schema`);
   if ("$ref" in schema) {
-    const name = options.reference?.(schema.$ref, options.binaryAsFile);
-    if (!name) throw new Error(`${location}: unresolved schema reference ${schema.$ref}`);
-    const rendered: RenderedSchema = {
-      expression: name,
-      unconstrained: false,
-      references: new Set([name]),
-      annotation: () => `typeof ${name}`,
-    };
+    const target = looseObject && options.objects === "strict" ? options.resolveReference?.(schema.$ref) : undefined;
+    let rendered: RenderedSchema;
+    if (target && !("$ref" in target) && (!target.type || target.type === "object") &&
+      target.additionalProperties === undefined) {
+      // A shared component remains strict at its other use sites.
+      if (options.binaryAsFile) options.reference?.(schema.$ref, true);
+      rendered = renderSchemaInternal(target, location, stack, options, true);
+    } else {
+      const name = options.reference?.(schema.$ref, options.binaryAsFile);
+      if (!name) throw new Error(`${location}: unresolved schema reference ${schema.$ref}`);
+      rendered = {
+        expression: name,
+        unconstrained: false,
+        references: new Set([name]),
+        annotation: () => `typeof ${name}`,
+      };
+    }
     const { $ref: _ref, nullable, ...sibling } = schema as OpenAPIV3.ReferenceObject & OpenAPIV3.SchemaObject;
-    const constraints = renderSchemaInternal(sibling as OpenAPIV3.SchemaObject, location, stack, options);
-    return withNullable(renderIntersection([rendered, constraints]), { nullable });
+    const constraints = renderSchemaInternal(sibling as OpenAPIV3.SchemaObject, location, stack, options, looseObject);
+    return withNullable(renderIntersection([rendered, constraints], options.objects === "strict"), { nullable });
   }
   if (stack.has(schema)) throw new Error(`${location}: circular schemas are not supported`);
   stack.add(schema);
@@ -350,14 +376,10 @@ const renderSchemaInternal = (
 
     if (schema.allOf && options.objects === "strict") {
       const merged = tryMergeObjectAllOf(schema, (ref) => options.resolveReference?.(ref), true);
-      if (merged) return withNullable(renderObject(merged, location, stack, options), merged);
+      if (merged) return withNullable(renderObject(merged, location, stack, options, looseObject), merged);
+      options.onAllOfFallback?.(location);
     }
-    const composition = renderComposition(
-      schema,
-      location,
-      stack,
-      schema.allOf && options.objects === "strict" ? { ...options, objects: "loose" } : options,
-    );
+    const composition = renderComposition(schema, location, stack, options, looseObject);
     if (composition) return withNullable(composition, schema);
     if (schema.enum) return withNullable(renderEnum(schema.enum, `${location}.enum`), schema);
 
@@ -382,7 +404,7 @@ const renderSchemaInternal = (
       case "array":
         return withNullable(renderArray(schema as OpenAPIV3.ArraySchemaObject, location, stack, options), schema);
       case "object":
-        return withNullable(renderObject(schema as OpenAPIV3.NonArraySchemaObject, location, stack, options), schema);
+        return withNullable(renderObject(schema as OpenAPIV3.NonArraySchemaObject, location, stack, options, looseObject), schema);
       case undefined:
         return unknownSchema();
       default:

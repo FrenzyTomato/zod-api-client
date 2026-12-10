@@ -28,6 +28,7 @@ export interface RequestOptions<T = unknown> {
   timeout?: number;
   responseSchema?: z.ZodType<T>;
   errorSchemas?: Readonly<Partial<Record<string, z.ZodType>>>;
+  unvalidatedErrorStatuses?: readonly string[];
 }
 
 export interface PreparedRequest {

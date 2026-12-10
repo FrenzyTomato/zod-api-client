@@ -59,6 +59,7 @@ export interface NormalizedOperation {
   requestBody?: NormalizedRequestBody;
   responses: NormalizedResponse[];
   errorResponses: NormalizedErrorResponse[];
+  unvalidatedErrorStatuses?: string[];
 }
 
 export interface NormalizedGroup {

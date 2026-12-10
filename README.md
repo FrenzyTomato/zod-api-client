@@ -99,7 +99,7 @@ Both sides of a call are checked against the schemas from your API document:
 - **Successful responses** are validated at runtime. Documented JSON error responses are also validated by default. Set `validateErrorResponses: false` to skip error-body validation.
 - **Requests** are type-checked by TypeScript as you write them. With the `validateRequests: true` client option, they're also validated at runtime before anything is sent.
 
-Use `--strict-objects` or set `objects: "strict"` to reject undeclared fields in request and response objects with defined properties. Explicit `additionalProperties` rules still apply, and bare objects stay loose. Compatible `allOf` object members are combined before applying strictness. Incompatible members use the usual intersection, with loose defaults.
+Use `--strict-objects` or set `objects: "strict"` to reject undeclared fields in request and response objects with defined properties. Explicit `additionalProperties` rules still apply. Objects with no properties or with `properties: {}` stay loose, as do header and cookie parameter objects. Compatible `allOf` object members are combined before applying strictness. If a merge is unavailable, the CLI reports the location and uses an intersection with loose defaults for the direct members. Nested objects keep their strictness.
 
 ```ts
 import { ZodError } from "zod";
@@ -260,7 +260,7 @@ try {
 }
 ```
 
-- `ApiHttpError` has `status`, `url`, `headers` and `body`. For a non-2xx status, the client checks for a documented JSON schema by exact status, then range such as `4XX`, then `default`. A matching body is parsed by the schema and attached to the error. When there is no applicable schema or validation is disabled, the client parses JSON when possible and otherwise keeps the response text.
+- `ApiHttpError` has `status`, `url`, `headers` and `body`. For a non-2xx status, the client checks for a documented JSON schema by exact status, then range such as `4XX`, then `default`. A matching body is parsed by the schema and attached to the error. If the generator cannot render a status or range's JSON schema, that match uses the unvalidated body. When there is no applicable schema or validation is disabled, the client parses JSON when possible and otherwise keeps the response text.
 - `ResponseValidationError` is thrown when a successful or documented JSON error response fails validation. Empty, non-JSON or malformed JSON error bodies also fail when a JSON schema applies. The error includes `status`, `url`, `body`, `cause` and the Zod `issues` when available.
 
 In a test:

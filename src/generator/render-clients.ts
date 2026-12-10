@@ -107,6 +107,9 @@ const renderMethod = (operation: NormalizedOperation, group: NormalizedGroup): s
   const hasBody = operation.responses.some((response) => response.body !== "empty");
   if (hasBody) options.push(`responseSchema: ${namespace}.${operation.name}Schema`);
   if (operation.errorResponses.length > 0) options.push(`errorSchemas: ${namespace}.${operation.name}ErrorSchemas`);
+  if (operation.unvalidatedErrorStatuses?.length) {
+    options.push(`unvalidatedErrorStatuses: ${JSON.stringify(operation.unvalidatedErrorStatuses)}`);
+  }
   const optionsArgument = options.length > 0 ? `, { ${options.join(", ")} }` : "";
   const requestCall = `this.${operation.method.toLowerCase()}($url${optionsArgument})`;
   const response = hasBody ? [`return ${requestCall};`] : [`await ${requestCall};`];

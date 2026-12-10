@@ -89,7 +89,11 @@ export class ActionBase {
 
     if (status < 200 || status > 299) {
       const schemas = this.#options.validateErrorResponses === false ? undefined : options.errorSchemas;
-      const schema = schemas?.[status] ?? schemas?.[`${Math.floor(status / 100)}XX`] ?? schemas?.default;
+      const range = `${Math.floor(status / 100)}XX`;
+      const unvalidated = options.unvalidatedErrorStatuses;
+      const schema = unvalidated?.includes(String(status))
+        ? undefined
+        : schemas?.[status] ?? (unvalidated?.includes(range) ? undefined : schemas?.[range] ?? schemas?.default);
       throw new ApiHttpError({
         status,
         url: responseURL,

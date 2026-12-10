@@ -66,8 +66,12 @@ export const tryMergeObjectAllOf = (
       for (const part of shapes) {
         for (const [name, property] of Object.entries(part.properties ?? {})) {
           const previous = properties.get(name);
-          if (previous && strictObjects && !isDeepStrictEqual(previous, property)) return fail();
-          properties.set(name, previous && !strictObjects ? { allOf: [previous, property] } : property);
+          if (!previous || (strictObjects && isDeepStrictEqual(previous, property))) {
+            properties.set(name, property);
+          } else {
+            const intersection = { allOf: [previous, property] };
+            properties.set(name, strictObjects ? flatten(intersection) ?? fail() : intersection);
+          }
         }
         for (const name of part.required ?? []) required.add(name);
         const additional = part.additionalProperties;

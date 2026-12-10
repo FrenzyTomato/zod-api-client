@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import type { OpenAPIV3 } from "openapi-types";
 import { toCamelCase, toPascalCase } from "./naming.js";
-import { schemaChildren } from "./schema-children.js";
+import { operationSchemas, reachableRecursiveSchemas } from "./schema-children.js";
 import type {
   HttpMethod,
   NormalizeOptions,
@@ -283,22 +283,17 @@ const normalizeResponses = (
   return normalized;
 };
 
-const normalizeErrorResponses = (
-  responses: OpenAPIV3.ResponsesObject,
-  label: string,
-  recursive: ReadonlyMap<string, RecursiveSchema>,
-): NormalizedErrorResponse[] => {
+const normalizeErrorResponses = (responses: OpenAPIV3.ResponsesObject): NormalizedErrorResponse[] => {
   const byStatus = new Map<string, Schema[]>();
   for (const [status, value] of Object.entries(responses)) {
     const key = /^default$/i.test(status) ? "default" : status.toUpperCase();
     if (key !== "default" && !/^[1345](?:\d{2}|XX)$/.test(key)) continue;
     if (!value || typeof value !== "object" || "$ref" in value) continue;
     for (const [mediaType, media] of Object.entries(value.content ?? {})) {
-      if (!media?.schema || responseKind(mediaType) !== "json") continue;
-      const schema = asSchema(media.schema, `${label} response ${status} ${mediaType}`, recursive);
+      if (media?.schema == null || responseKind(mediaType) !== "json") continue;
       const schemas = byStatus.get(key);
-      if (schemas) schemas.push(schema);
-      else byStatus.set(key, [schema]);
+      if (schemas) schemas.push(media.schema);
+      else byStatus.set(key, [media.schema]);
     }
   }
   return [...byStatus].map(([status, schemas]) => ({ status, schemas }));
@@ -404,36 +399,6 @@ export const nameRecursiveSchemas = (
   return named;
 };
 
-const reachableRecursiveSchemas = (
-  operations: NormalizedOperation[],
-  recursive: ReadonlyMap<string, RecursiveSchema>,
-): ReadonlyMap<string, RecursiveSchema> => {
-  if (!recursive.size) return recursive;
-  const seen = new Set<Schema>();
-  const reachable = new Set<string>();
-  const visit = (schema: Schema): void => {
-    if (seen.has(schema)) return;
-    seen.add(schema);
-    if ("$ref" in schema) {
-      const component = recursive.get(schema.$ref);
-      if (component) {
-        reachable.add(schema.$ref);
-        visit(component.schema);
-      }
-    }
-    for (const child of schemaChildren(schema)) visit(child);
-  };
-  for (const operation of operations) {
-    for (const parameters of Object.values(operation.parameters)) {
-      for (const parameter of parameters) visit(parameter.schema);
-    }
-    if (operation.requestBody) visit(operation.requestBody.schema);
-    for (const response of operation.responses) if (response.schema) visit(response.schema);
-    for (const response of operation.errorResponses) for (const schema of response.schemas) visit(schema);
-  }
-  return new Map([...recursive].filter(([ref]) => reachable.has(ref)));
-};
-
 export const normalizeOpenApiDocument = (
   document: OpenAPIV3.Document,
   options: NormalizeOptions = {},
@@ -508,7 +473,7 @@ export const normalizeOpenApiDocument = (
         parameters: byLocation,
         requestBody,
         responses: normalizeResponses(operation.responses, label, recursive),
-        errorResponses: normalizeErrorResponses(operation.responses, label, recursive),
+        errorResponses: normalizeErrorResponses(operation.responses),
       });
     }
   }
@@ -587,7 +552,7 @@ export const normalizeOpenApiDocument = (
     }
   }
 
-  const reachable = reachableRecursiveSchemas(operations, recursive);
+  const reachable = reachableRecursiveSchemas(operationSchemas(operations), recursive);
   return {
     inputHash: createHash("sha256").update(JSON.stringify(document)).digest("hex"),
     groups,

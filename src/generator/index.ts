@@ -4,7 +4,7 @@ import { loadInput } from "../inputs/index.js";
 import { formatRenderedFiles, writeGeneratedOutput } from "./output.js";
 import { renderClientFiles } from "./render-clients.js";
 import { renderIndexFile } from "./render-index.js";
-import { renderSchemaFiles } from "./render-schemas.js";
+import { filterErrorResponses, renderSchemaFiles, withRenderableErrorResponses } from "./render-schemas.js";
 
 export interface GeneratorOptions {
   input: string;
@@ -23,6 +23,7 @@ export interface GenerationResult {
   operationCount: number;
   files: string[];
   skipped: Array<{ operation: string; reason: string }>;
+  warnings?: string[];
 }
 
 export const GENERATOR_VERSION = "0.3.0";
@@ -31,9 +32,18 @@ export const generate = async (options: GeneratorOptions): Promise<GenerationRes
   const input = /^https?:\/\//i.test(options.input) ? options.input : path.resolve(options.input);
   const output = path.resolve(options.output ?? "generated-api");
   const renderOptions = { objects: options.objects };
-  const { api, skipped } = await loadInput(input, options, (api) => renderSchemaFiles(api, renderOptions));
+  const { api: loadedApi, skipped } = await loadInput(input, options, (api) => {
+    const required = filterErrorResponses(api, () => false);
+    if (required.recursiveSchemas?.size) renderSchemaFiles(required, renderOptions);
+  });
+  const api = withRenderableErrorResponses(loadedApi, renderOptions);
   const inputHash = api.inputHash;
-  const files = await formatRenderedFiles([...renderSchemaFiles(api, renderOptions), ...renderClientFiles(api), renderIndexFile(api)]);
+  const warnings = new Set<string>();
+  const schemaFiles = renderSchemaFiles(api, {
+    ...renderOptions,
+    onAllOfFallback: (location) => warnings.add(`${location}: could not merge allOf. Using an intersection with loose member objects`),
+  });
+  const files = await formatRenderedFiles([...schemaFiles, ...renderClientFiles(api), renderIndexFile(api)]);
   const marker = await writeGeneratedOutput(output, files, {
     generator: "zod-api-client",
     version: GENERATOR_VERSION,
@@ -46,6 +56,7 @@ export const generate = async (options: GeneratorOptions): Promise<GenerationRes
     operationCount: api.groups.reduce((count, group) => count + group.operations.length, 0),
     files: marker.ownedFiles,
     skipped,
+    ...(warnings.size ? { warnings: [...warnings] } : {}),
   };
 };
 
