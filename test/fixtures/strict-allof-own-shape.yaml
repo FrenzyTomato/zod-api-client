@@ -1,0 +1,62 @@
+openapi: 3.0.3
+info:
+  title: Strict allOf own shape
+  version: "1"
+paths:
+  /own:
+    get:
+      operationId: getOwn
+      tags: [shapes]
+      responses:
+        "200":
+          description: Own object shape with an annotation-only allOf member
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                allOf:
+                  - description: Shared notes
+  /conflict:
+    get:
+      operationId: getConflict
+      tags: [shapes]
+      responses:
+        "200":
+          description: Own object shape with a string member
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                allOf:
+                  - type: string
+  /enum:
+    get:
+      operationId: getEnum
+      tags: [shapes]
+      responses:
+        "200":
+          description: Enum wrappers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current:
+                    nullable: true
+                    allOf:
+                      - $ref: "#/components/schemas/Status"
+                  previous:
+                    description: Previous status
+                    allOf:
+                      - $ref: "#/components/schemas/Status"
+components:
+  schemas:
+    Status:
+      type: string
+      enum: [online, offline]

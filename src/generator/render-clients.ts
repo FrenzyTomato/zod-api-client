@@ -107,9 +107,10 @@ const renderMethod = (operation: NormalizedOperation, group: NormalizedGroup): s
   const hasBody = operation.responses.some((response) => response.body !== "empty");
   if (hasBody) options.push(`responseSchema: ${namespace}.${operation.name}Schema`);
   if (operation.errorResponses.length > 0) options.push(`errorSchemas: ${namespace}.${operation.name}ErrorSchemas`);
-  const styled = operation.parameters.query.filter((parameter) => parameter.style !== "form" || parameter.explode === false);
+  // Normalization only keeps explode=false for non-default styles, so it identifies every one of them.
+  const styled = operation.parameters.query.filter((parameter) => parameter.explode === false);
   if (styled.length > 0) {
-    const entries = styled.map((parameter) => [parameter.name, { style: parameter.style, explode: parameter.explode }]);
+    const entries = styled.map((parameter) => [parameter.name, { style: parameter.style, explode: false }]);
     options.push(`querySerialization: ${JSON.stringify(Object.fromEntries(entries))}`);
   }
   if (operation.unvalidatedErrorStatuses?.length) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -126,12 +127,10 @@ test("the runtime serializes each OpenAPI 3.0 query style", async () => {
     "https://example.test/q?name=a%7Cb+c&other=x",
     "https://example.test/q",
   ]);
-  for (const [params, style] of [
-    [{ name: { k: "v" } }, { style: "pipeDelimited", explode: false }],
-    [{ name: ["a"] }, { style: "spaceDelimited", explode: true }],
-  ]) {
-    await assert.rejects(send(params, { name: style }), TypeError);
-  }
+  await assert.rejects(send({ name: { k: "v" } }, { name: { style: "pipeDelimited", explode: false } }), {
+    name: "TypeError",
+    message: "Query parameter name cannot serialize an object with style pipeDelimited",
+  });
 });
 
 test("generated clients pass non-default query styles and reject unsupported ones", async (context) => {
@@ -201,4 +200,52 @@ export class Search extends ActionBase {
 }
 `,
   );
+});
+
+test("strict allOf merges count the schema's own object shape", async (context) => {
+  const directory = await workspace(context);
+  const output = path.join(directory, "strict");
+  const result = await generate({ input: fixture("strict-allof-own-shape.yaml"), output, objects: "strict" });
+  assert.deepEqual(result.warnings, [
+    "GET /conflict response 200 application/json: could not merge allOf. Using an intersection with loose member objects",
+  ]);
+  const { ShapesSchema } = await jiti.import(path.join(output, "index.ts"));
+  assert.deepEqual(ShapesSchema.getOwnSchema.parse({ id: "a" }), { id: "a" });
+  assert.equal(ShapesSchema.getOwnSchema.safeParse({ id: "a", extra: true }).success, false);
+  assert.deepEqual(ShapesSchema.getEnumSchema.parse({ current: null, previous: "online" }), { current: null, previous: "online" });
+  assert.equal(ShapesSchema.getEnumSchema.safeParse({ previous: "unknown" }).success, false);
+
+  const loose = path.join(directory, "loose");
+  const { files, warnings } = await generate({ input: fixture("strict-allof-own-shape.yaml"), output: loose });
+  assert.equal(warnings, undefined);
+  const hash = createHash("sha256");
+  for (const file of [".zod-api-client.json", ...files]) {
+    hash.update(file + "\0").update(await readFile(path.join(loose, file))).update("\0");
+  }
+  assert.equal(hash.digest("hex"), "2f405a1859277187fe8964a13952ddd813f9f3800ba52ac29885f44c77bf16b7");
+});
+
+test("object query parameters reject untyped additional properties", async (context) => {
+  const directory = await workspace(context);
+  const message = "GET /open: parameter filter uses unsupported complex object properties";
+  await assert.rejects(generate({ input: fixture("query-object-additional.yaml"), output: path.join(directory, "strict") }), {
+    message,
+  });
+  const result = await generate({ input: fixture("query-object-additional.yaml"), output: path.join(directory, "lenient"), strict: false });
+  assert.equal(result.operationCount, 1);
+  assert.deepEqual(result.skipped, [{ operation: "GET /open", reason: message }]);
+
+  const transport = recorder();
+  const api = new ActionBase(transport, { baseURL: "https://example.test" });
+  const form = { style: "form", explode: false };
+  for (const [key, item] of [["G", { nested: 1 }], ["B", [1, 2]]]) {
+    await assert.rejects(api.get("/q", { params: { color: { R: 1, [key]: item } }, querySerialization: { color: form } }), (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.match(error.message, new RegExp(`parameter color .*key ${key}\\b`));
+      return true;
+    });
+  }
+  assert.deepEqual(transport.urls, []);
+  await api.get("/q", { params: { color: { R: 1, G: null, B: undefined } }, querySerialization: { color: form } });
+  assert.deepEqual(transport.urls, ["https://example.test/q?color=R,1"]);
 });

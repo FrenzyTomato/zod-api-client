@@ -147,8 +147,10 @@ const normalizeParameter = (
   const style = value.style ?? defaultStyle;
   const explode = value.explode ?? style === "form";
   const delimited = style === "spaceDelimited" || style === "pipeDelimited";
-  const formObject = value.in === "query" && style === "form" && !explode;
-  if (shapes.has("object") && !formObject) {
+  const commaSeparated = value.in === "query" && style === "form" && !explode;
+  const isPrimitiveSchema = (candidate: Schema) =>
+    isPrimitive(asSchema(candidate, `${label} parameter ${value.name}`, recursive), recursive);
+  if (shapes.has("object") && !commaSeparated) {
     throw new Error(`${label}: object parameter ${value.name} in ${value.in} is not supported`);
   }
   if (shapes.has("unknown")) {
@@ -177,17 +179,16 @@ const normalizeParameter = (
   }
   const isArray = (candidate: OpenAPIV3.SchemaObject) => candidate.type === "array" && "items" in candidate;
   for (const arraySchema of nestedSchemas(schema, recursive, isArray) as OpenAPIV3.ArraySchemaObject[]) {
-    const itemSchema = asSchema(arraySchema.items, `${label} parameter ${value.name} items`, recursive);
-    if (!isPrimitive(itemSchema, recursive)) {
+    if (!isPrimitive(asSchema(arraySchema.items, `${label} parameter ${value.name} items`, recursive), recursive)) {
       throw new Error(`${label}: parameter ${value.name} uses unsupported complex array items`);
     }
   }
-  if (formObject) {
+  if (commaSeparated) {
     const isObject = (candidate: OpenAPIV3.SchemaObject) => schemaShapes(candidate, recursive).has("object");
-    for (const objectSchema of nestedSchemas(schema, recursive, isObject)) {
-      const additional = typeof objectSchema.additionalProperties === "object" ? [objectSchema.additionalProperties] : [];
-      const values = [...Object.values(objectSchema.properties ?? {}), ...additional];
-      if (!values.every((property) => isPrimitive(asSchema(property, `${label} parameter ${value.name}`, recursive), recursive))) {
+    for (const { properties = {}, additionalProperties } of nestedSchemas(schema, recursive, isObject)) {
+      // `additionalProperties: true` allows values of any type.
+      const values = [...Object.values(properties), ...(typeof additionalProperties === "object" ? [additionalProperties] : [])];
+      if (additionalProperties === true || !values.every(isPrimitiveSchema)) {
         throw new Error(`${label}: parameter ${value.name} uses unsupported complex object properties`);
       }
     }

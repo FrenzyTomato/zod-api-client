@@ -13,9 +13,10 @@ export type QueryValue =
   | undefined
   | readonly QueryPrimitive[]
   | { readonly [key: string]: unknown };
+// A non-default query style. `form` with explode=true is the default and needs no entry.
 export interface QuerySerialization {
   style: "form" | "spaceDelimited" | "pipeDelimited";
-  explode: boolean;
+  explode: false;
 }
 export type QueryParameters = URLSearchParams | Record<string, QueryValue>;
 export type CookiePrimitive = string | number | boolean;

@@ -177,13 +177,18 @@ function serializeParams(
       continue;
     }
     const style = styles?.[name];
-    if (style && (style.style !== "form" || !style.explode) && typeof value === "object") {
-      if (style.explode || (style.style !== "form" && !Array.isArray(value))) {
-        throw new TypeError(`Query parameter ${name} cannot use style ${style.style} with explode=${style.explode}`);
+    if (style && typeof value === "object") {
+      if (style.style !== "form" && !Array.isArray(value)) {
+        throw new TypeError(`Query parameter ${name} cannot serialize an object with style ${style.style}`);
       }
       const items = Array.isArray(value)
         ? value
-        : Object.entries(value).flatMap(([key, item]) => (item === undefined || item === null ? [] : [key, item]));
+        : Object.entries(value).flatMap(([key, item]) => {
+            if (item !== null && typeof item === "object") {
+              throw new TypeError(`Query parameter ${name} cannot serialize the object or array value of key ${key}`);
+            }
+            return item === undefined || item === null ? [] : [key, item];
+          });
       if (items.length > 0) {
         encoded.push(`${encodeQueryComponent(name)}=${items.map(encodeQueryComponent).join(DELIMITERS[style.style])}`);
       }
