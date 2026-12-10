@@ -1,4 +1,3 @@
-import { toPascalCase } from "../openapi/naming.js";
 import { schemaChildren } from "../openapi/schema-children.js";
 import type { NormalizedApi, NormalizedOperation, NormalizedParameter, RecursiveSchema, Schema } from "../openapi/types.js";
 import { mergeRecursiveAllOf } from "./merge-recursive-all-of.js";
@@ -117,19 +116,8 @@ const containsBinary = (
 
 export const renderSchemaFiles = (api: NormalizedApi): RenderedFile[] => {
   const files: RenderedFile[] = [];
-  const names = new Map<string, string>();
   const components = api.recursiveSchemas;
   if (components?.size) {
-    const reserved = new Set(["ApiClient", ...api.groups.flatMap((group) => [group.clientName, `${group.clientName}Schema`])]);
-    for (const [ref, component] of components) {
-      const base = toPascalCase(component.name, "Component");
-      let name = base;
-      for (let suffix = 2; reserved.has(name) || reserved.has(`${name}Schema`); suffix++) name = `${base}${suffix}`;
-      reserved.add(name);
-      reserved.add(`${name}Schema`);
-      names.set(ref, `${name}Schema`);
-    }
-
     const declarations = new Map<string, { name: string; type?: string }>();
     const declareSchema = (expression: string, type?: string): string => {
       const previous = declarations.get(expression);
@@ -140,7 +128,7 @@ export const renderSchemaFiles = (api: NormalizedApi): RenderedFile[] => {
     };
     let usesRecursiveCatchall = false;
     const named = new Map<string, { expression: string; type: string; dependencies: Set<string>; componentName: string }>();
-    for (const [ref, component] of components) {
+    for (const component of components.values()) {
       const dependencies = new Set<string>();
       const location = `Recursive schema ${component.name} (${component.cycle})`;
       try {
@@ -149,13 +137,13 @@ export const renderSchemaFiles = (api: NormalizedApi): RenderedFile[] => {
           : component.schema;
         let type = "";
         const expression = renderZodSchema(schema, component.name, {
-          reference: (ref) => names.get(ref),
+          reference: (ref) => components.get(ref)?.exportName,
           declareSchema,
           declarationType: (annotation) => { type = `: ${annotation}`; },
           eagerReference: (name) => dependencies.add(name),
           useRecursiveCatchall: () => { usesRecursiveCatchall = true; },
         });
-        named.set(names.get(ref)!, { expression, type, dependencies, componentName: component.name });
+        named.set(component.exportName, { expression, type, dependencies, componentName: component.name });
       } catch (error) {
         throw new Error(`${location}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -201,9 +189,9 @@ ${[...helpers, ...body].join("\n\n")}
   for (const group of api.groups) {
     const imports = new Set<string>();
     const reference = (ref: string, binaryAsFile?: boolean): string | undefined => {
-      const name = names.get(ref);
-      if (!name) return;
-      const component = components!.get(ref)!;
+      const component = components?.get(ref);
+      if (!component) return;
+      const name = component.exportName;
       if (binaryAsFile && containsBinary(component.schema, components!)) {
         throw new Error(`Recursive schema ${component.name} (${component.cycle}): binary multipart fields require a media-specific schema`);
       }

@@ -2,10 +2,14 @@ import type { OpenAPIV3 } from "openapi-types";
 
 export type Schema = OpenAPIV3.SchemaObject | OpenAPIV3.ReferenceObject;
 
-export interface RecursiveSchema {
+export interface RecursiveSchemaDefinition {
   name: string;
   schema: Schema;
   cycle: string;
+}
+
+export interface RecursiveSchema extends RecursiveSchemaDefinition {
+  exportName: string;
 }
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

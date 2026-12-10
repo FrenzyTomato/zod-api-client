@@ -1,0 +1,68 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Recursive export names", "version": "1" },
+  "paths": {
+    "/a": {
+      "get": {
+        "operationId": "getUpper",
+        "tags": ["shelf"],
+        "responses": {
+          "200": {
+            "description": "Upper-case component",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Item" } } }
+          }
+        }
+      }
+    },
+    "/b": {
+      "get": {
+        "operationId": "getLower",
+        "responses": {
+          "200": {
+            "description": "Lower-case component",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/item" } } }
+          }
+        }
+      }
+    },
+    "/c": {
+      "get": {
+        "operationId": "getShelf",
+        "responses": {
+          "200": {
+            "description": "Component with a colliding client name",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Shelf" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Item": {
+        "type": "object",
+        "required": ["upper"],
+        "properties": {
+          "upper": { "type": "string" },
+          "next": { "$ref": "#/components/schemas/Item" }
+        }
+      },
+      "item": {
+        "type": "object",
+        "required": ["lower"],
+        "properties": {
+          "lower": { "type": "integer" },
+          "next": { "$ref": "#/components/schemas/item" }
+        }
+      },
+      "Shelf": {
+        "type": "object",
+        "required": ["capacity"],
+        "properties": {
+          "capacity": { "type": "integer" },
+          "next": { "$ref": "#/components/schemas/Shelf" }
+        }
+      }
+    }
+  }
+}

@@ -362,11 +362,68 @@ test("lenient generation skips each endpoint with an unsupported recursive schem
   assert.ok(!skipped.files.includes("components.ts"));
 });
 
+test("keeps recursive component exports stable when filtering paths with colliding component names", async (context) => {
+  const directory = await workspace(context);
+  const input = fixture("recursive-export-names.json");
+  const upper = { upper: "root", next: { upper: "child" } };
+  const lower = { lower: 1, next: { lower: 2 } };
+
+  const full = path.join(directory, "full");
+  await generate({ input, output: full });
+  const { ItemSchema, Item2Schema } = await jiti.import(path.join(full, "components.ts"));
+  assert.deepEqual(ItemSchema.parse(upper), upper);
+  assert.deepEqual(Item2Schema.parse(lower), lower);
+
+  for (const [route, name, sample] of [
+    ["/a", "ItemSchema", upper],
+    ["/b", "Item2Schema", lower],
+  ]) {
+    const output = path.join(directory, route.slice(1));
+    await generate({ input, output, paths: [route] });
+    const schemas = await jiti.import(path.join(output, "components.ts"));
+    assert.deepEqual(Object.keys(schemas), [name]);
+    assert.deepEqual(schemas[name].parse(sample), sample);
+  }
+});
+
+test("reserves unselected client names for recursive component exports", async (context) => {
+  const directory = await workspace(context);
+  const input = fixture("recursive-export-names.json");
+  const sample = { capacity: 2, next: { capacity: 3 } };
+
+  const full = path.join(directory, "full");
+  await generate({ input, output: full });
+  const { ShelfSchema, Shelf2Schema } = await jiti.import(path.join(full, "index.ts"));
+  assert.ok(ShelfSchema.getUpperSchema);
+  assert.deepEqual(Shelf2Schema.parse(sample), sample);
+
+  const selected = path.join(directory, "selected");
+  await generate({ input, output: selected, paths: ["/c"], strict: false });
+  const schemas = await jiti.import(path.join(selected, "index.ts"));
+  assert.ok(!("ShelfSchema" in schemas));
+  assert.deepEqual(schemas.Shelf2Schema.parse(sample), sample);
+
+  const doc = JSON.parse(await readFile(input, "utf8"));
+  doc.paths["/a"].get.parameters = [{ name: "filter", in: "query", style: "deepObject", schema: { type: "string" } }];
+  const lenientInput = path.join(directory, "lenient.json");
+  const lenientOutput = path.join(directory, "lenient");
+  await writeFile(lenientInput, JSON.stringify(doc));
+  const result = await generate({ input: lenientInput, output: lenientOutput, strict: false });
+  assert.deepEqual(
+    result.skipped.map(({ operation }) => operation),
+    ["GET /a"],
+  );
+  const lenientSchemas = await jiti.import(path.join(lenientOutput, "index.ts"));
+  assert.ok(!("ShelfSchema" in lenientSchemas));
+  assert.deepEqual(lenientSchemas.Shelf2Schema.parse(sample), sample);
+});
+
 // Digests include the bytes and paths of every output file from the previous generator.
 const baselines = {
   "capture.har": "279b5d03bbea983a0d666053503a75c99f8b2072739a51e844b6eecc27b1d182",
   "openapi30.yaml": "6f872629a2a1dfcd202b5493c539f367863d8eb9e67f57923b8aca2c5de5eef5",
   "openapi31.json": "39ba7b17e3b17ecbc645ab6825b69d3a4990aaa50f6ebfa48cb038ce9e45fdff",
+  "recursive-export-names.json": "47f2512efa1becd65cf5f4e037fa2bc934f278da8557068d54a1a8ba116afecd",
   "postman.json": "e9e4d1a0732da96f83c3eb844fb9a25ed00e3bb60f5113e0c8cf525c8ecb2831",
   "swagger2.json": "ec33ca02393ee21575e2084b699bb3c45491012dce8992e333c9aefd73a09a53",
 };

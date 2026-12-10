@@ -1,6 +1,6 @@
 import SwaggerParser from "@apidevtools/swagger-parser";
 import type { OpenAPIV3 } from "openapi-types";
-import type { RecursiveSchema } from "../openapi/types.js";
+import type { RecursiveSchemaDefinition } from "../openapi/types.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -125,7 +125,7 @@ const remainingCycle = (document: OpenAPIV3.Document): string | undefined => {
   return visit(document);
 };
 
-export const dereferenceSchemas = async (document: OpenAPIV3.Document): Promise<Map<string, RecursiveSchema>> => {
+export const dereferenceSchemas = async (document: OpenAPIV3.Document): Promise<Map<string, RecursiveSchemaDefinition>> => {
   const entries = Object.entries(document.components?.schemas ?? {});
   const names = new Map(entries.map(([name]) => [schemaRef(name), name]));
   const edges = new Map<string, Set<string>>();
@@ -179,7 +179,7 @@ export const dereferenceSchemas = async (document: OpenAPIV3.Document): Promise<
     });
   }
 
-  const recursive = new Map<string, RecursiveSchema>();
+  const recursive = new Map<string, RecursiveSchemaDefinition>();
   for (const [ref, name] of names) {
     const cycle = cycles.get(ref);
     if (cycle) {

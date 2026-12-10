@@ -4,7 +4,7 @@ import SwaggerParser from "@apidevtools/swagger-parser";
 import type { OpenAPIV3 } from "openapi-types";
 import { parse } from "yaml";
 
-import { normalizeOpenApiDocument } from "../openapi/index.js";
+import { nameRecursiveSchemas, normalizeOpenApiDocument } from "../openapi/normalize.js";
 import type { NormalizedApi } from "../openapi/types.js";
 import { convertHar } from "./har.js";
 import { filterUnsupportedOperations } from "./lenient.js";
@@ -65,7 +65,7 @@ export const loadInput = async (
     document = converted as OpenAPIV3.Document;
   }
 
-  const recursiveSchemas = await dereferenceSchemas(document);
+  const recursiveSchemas = nameRecursiveSchemas(document, await dereferenceSchemas(document));
   const skipped = options.strict === false ? filterUnsupportedOperations(document, options, recursiveSchemas, validateSchemas) : [];
   const api = normalizeOpenApiDocument(document, { paths: options.paths, ignoreHeaders: options.ignoreHeaders }, recursiveSchemas);
   return { api, skipped };

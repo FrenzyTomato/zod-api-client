@@ -14,6 +14,7 @@ import type {
   NormalizedRequestBody,
   NormalizedResponse,
   RecursiveSchema,
+  RecursiveSchemaDefinition,
   Schema,
 } from "./types.js";
 
@@ -341,6 +342,42 @@ const generatedSymbols = (
   return symbols;
 };
 
+const operationTag = (operation: OpenAPIV3.OperationObject): string => operation.tags?.[0] ?? "default";
+const clientNameForTag = (tag: string): string => toPascalCase(tag, "Default");
+
+export const nameRecursiveSchemas = (
+  document: OpenAPIV3.Document,
+  recursive: ReadonlyMap<string, RecursiveSchemaDefinition>,
+): ReadonlyMap<string, RecursiveSchema> => {
+  const named = new Map<string, RecursiveSchema>();
+  if (!recursive.size) return named;
+
+  const reserved = new Set(["ApiClient"]);
+  for (const path of Object.values(document.paths)) {
+    if (!path) continue;
+    for (const method of HTTP_METHODS) {
+      const operation = path[method];
+      if (!operation) continue;
+      const tag = operationTag(operation);
+      if (typeof tag !== "string") continue;
+      const clientName = clientNameForTag(tag);
+      reserved.add(clientName);
+      reserved.add(`${clientName}Schema`);
+    }
+  }
+
+  for (const [ref, component] of recursive) {
+    const base = toPascalCase(component.name, "Component");
+    let name = base;
+    for (let suffix = 2; reserved.has(name) || reserved.has(`${name}Schema`); suffix++) name = `${base}${suffix}`;
+    const exportName = `${name}Schema`;
+    reserved.add(name);
+    reserved.add(exportName);
+    named.set(ref, { ...component, exportName });
+  }
+  return named;
+};
+
 const reachableRecursiveSchemas = (
   operations: NormalizedOperation[],
   recursive: ReadonlyMap<string, RecursiveSchema>,
@@ -401,7 +438,7 @@ export const normalizeOpenApiDocument = (
       if (!operation) continue;
       const label = operationLabel(method, path);
       const name = makeOperationName(operation, method, path);
-      const tag = operation.tags?.[0] ?? "default";
+      const tag = operationTag(operation);
       const parameters = mergeParameters(pathValue.parameters, operation.parameters)
         .map((parameter) => normalizeParameter(parameter, label, ignoreHeaders, recursive))
         .filter((parameter): parameter is NormalizedParameter => parameter !== undefined);
@@ -463,7 +500,7 @@ export const normalizeOpenApiDocument = (
   ]);
   for (const operation of operations) {
     const fileName = toCamelCase(operation.tag, "default");
-    const clientName = toPascalCase(operation.tag, "Default");
+    const clientName = clientNameForTag(operation.tag);
     if (reservedClientNames.has(clientName)) {
       throw new Error(`Tag ${JSON.stringify(operation.tag)} maps to reserved client name ${clientName}`);
     }
