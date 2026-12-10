@@ -1,0 +1,63 @@
+{
+  "openapi": "3.0.0",
+  "info": { "title": "allOf wrappers", "version": "1" },
+  "paths": {
+    "/device/{id}": {
+      "get": {
+        "operationId": "getDevice",
+        "tags": ["device"],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "ok", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Device" } } } }
+        }
+      }
+    },
+    "/status": {
+      "post": {
+        "operationId": "reportStatus",
+        "tags": ["device"],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": { "description": "Filter by status", "allOf": [{ "$ref": "#/components/schemas/Status" }] }
+          }
+        ],
+        "requestBody": {
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusReport" } } }
+        },
+        "responses": {
+          "200": { "description": "ok", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatusReport" } } } },
+          "404": {
+            "description": "missing",
+            "content": {
+              "application/json": { "schema": { "title": "Missing", "allOf": [{ "$ref": "#/components/schemas/Status" }] } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Device": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "backhaulDevice": { "description": "The backhaul device", "allOf": [{ "$ref": "#/components/schemas/Device" }] },
+          "parent": { "description": "The parent device", "nullable": true, "allOf": [{ "$ref": "#/components/schemas/Device" }] }
+        }
+      },
+      "Status": { "type": "string", "enum": ["online", "offline"] },
+      "Owner": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } } },
+      "StatusReport": {
+        "type": "object",
+        "properties": {
+          "status": { "description": "Current status", "x-order": 1, "allOf": [{ "$ref": "#/components/schemas/Status" }] },
+          "previous": { "description": "Previous status", "nullable": true, "allOf": [{ "$ref": "#/components/schemas/Status" }] },
+          "owner": { "description": "Owner", "required": ["id"], "allOf": [{ "$ref": "#/components/schemas/Owner" }] }
+        }
+      }
+    }
+  }
+}

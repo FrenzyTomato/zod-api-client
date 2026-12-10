@@ -1,0 +1,18 @@
+{
+  "swagger": "2.0",
+  "info": { "title": "Swagger 2 files", "version": "1" },
+  "paths": {
+    "/upload": {
+      "post": {
+        "operationId": "upload",
+        "tags": ["files"],
+        "consumes": ["multipart/form-data"],
+        "parameters": [
+          { "name": "attachments", "in": "formData", "type": "array", "items": { "type": "file", "description": "One attachment" } },
+          { "name": "caption", "in": "formData", "type": "string" }
+        ],
+        "responses": { "204": { "description": "Uploaded" } }
+      }
+    }
+  }
+}

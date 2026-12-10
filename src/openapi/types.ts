@@ -23,6 +23,8 @@ export interface NormalizedParameter {
   location: "path" | "query" | "header" | "cookie";
   required: boolean;
   schema: Schema;
+  style?: "form" | "spaceDelimited" | "pipeDelimited";
+  explode?: boolean;
 }
 
 export interface NormalizedRequestBody {

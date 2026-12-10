@@ -32,10 +32,9 @@ export const generate = async (options: GeneratorOptions): Promise<GenerationRes
   const input = /^https?:\/\//i.test(options.input) ? options.input : path.resolve(options.input);
   const output = path.resolve(options.output ?? "generated-api");
   const renderOptions = { objects: options.objects };
-  const { api: loadedApi, skipped } = await loadInput(input, options, (api) => {
-    const required = filterErrorResponses(api, () => false);
-    if (required.recursiveSchemas?.size) renderSchemaFiles(required, renderOptions);
-  });
+  // Error responses that cannot be rendered are dropped later, so they never skip an operation.
+  const { api: loadedApi, skipped } = await loadInput(input, options, (api) =>
+    renderSchemaFiles(filterErrorResponses(api, () => false), renderOptions));
   const api = withRenderableErrorResponses(loadedApi, renderOptions);
   const inputHash = api.inputHash;
   const warnings = new Set<string>();
