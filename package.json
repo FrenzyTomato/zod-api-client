@@ -1,6 +1,6 @@
 {
   "name": "zod-api-client",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Generate Zod schemas and typed API clients from OpenAPI, Swagger, Postman or HAR files.",
   "keywords": [
     "openapi",
