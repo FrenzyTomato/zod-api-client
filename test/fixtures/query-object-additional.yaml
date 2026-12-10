@@ -1,0 +1,35 @@
+openapi: 3.0.3
+info:
+  title: Object query parameters
+  version: "1"
+paths:
+  /declared:
+    get:
+      operationId: declared
+      tags: [search]
+      parameters:
+        - name: color
+          in: query
+          explode: false
+          schema:
+            type: object
+            properties:
+              R:
+                type: integer
+      responses:
+        "204":
+          description: Declared properties only
+  /open:
+    get:
+      operationId: open
+      tags: [search]
+      parameters:
+        - name: filter
+          in: query
+          explode: false
+          schema:
+            type: object
+            additionalProperties: true
+      responses:
+        "204":
+          description: Untyped values

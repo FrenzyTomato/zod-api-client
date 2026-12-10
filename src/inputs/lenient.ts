@@ -33,7 +33,7 @@ export const filterUnsupportedOperations = (
       } as OpenAPIV3.Document;
       try {
         const api = normalizeOpenApiDocument(copy, { ignoreHeaders: options.ignoreHeaders }, recursiveSchemas);
-        if (api.recursiveSchemas?.size) validateSchemas?.(api);
+        validateSchemas?.(api);
       } catch (error) {
         delete item[method];
         skipped.push({

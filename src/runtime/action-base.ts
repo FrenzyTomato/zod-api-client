@@ -13,6 +13,7 @@ import type {
   HttpMethod,
   PreparedRequest,
   QueryParameters,
+  QuerySerialization,
   RequestData,
   RequestOptions,
 } from "./types.js";
@@ -74,7 +75,7 @@ export class ActionBase {
 
     assertSingleBody(prepared);
 
-    const requestURL = appendParams(resolveURL(prepared.url, this.#options.baseURL), prepared.params);
+    const requestURL = appendParams(resolveURL(prepared.url, this.#options.baseURL), prepared.params, prepared.encodedParams);
     const response = await this.#transport.send({
       method: prepared.method,
       url: requestURL,
@@ -136,7 +137,7 @@ function prepareRequest<T>(method: HttpMethod, url: string, options: RequestOpti
       options.cookies,
       options.data === undefined ? undefined : "application/json",
     ),
-    params: serializeParams(options.params),
+    ...serializeParams(options.params, options.querySerialization),
     data: options.data as RequestData,
     form: serializeForm(options.form),
     multipart: options.multipart,
@@ -151,26 +152,59 @@ function assertSingleBody(request: Pick<RequestOptions, "data" | "form" | "multi
   }
 }
 
-function serializeParams(params: QueryParameters | undefined): URLSearchParams | undefined {
+const DELIMITERS: Record<QuerySerialization["style"], string> = { form: ",", spaceDelimited: "%20", pipeDelimited: "|" };
+
+// The same application/x-www-form-urlencoded encoding URLSearchParams applies to query values.
+function encodeQueryComponent(value: unknown): string {
+  return new URLSearchParams([["", String(value)]]).toString().slice(1);
+}
+
+function serializeParams(
+  params: QueryParameters | undefined,
+  styles: RequestOptions["querySerialization"],
+): Pick<PreparedRequest, "params" | "encodedParams"> {
   if (!params) {
-    return undefined;
+    return {};
   }
   if (params instanceof URLSearchParams) {
-    return new URLSearchParams(params);
+    return { params: new URLSearchParams(params) };
   }
 
   const serialized = new URLSearchParams();
+  const encoded: string[] = [];
   for (const [name, value] of Object.entries(params)) {
     if (value === undefined || value === null) {
       continue;
     }
-    if (Array.isArray(value)) {
+    const style = styles?.[name];
+    if (style && typeof value === "object") {
+      if (style.style !== "form" && !Array.isArray(value)) {
+        throw new TypeError(`Query parameter ${name} cannot serialize an object with style ${style.style}`);
+      }
+      // A nested value would be stringified into text that collides with the delimiter.
+      const primitive = (item: unknown, position: string): unknown => {
+        if (item !== null && typeof item === "object") {
+          throw new TypeError(`Query parameter ${name} cannot serialize the object or array ${position}`);
+        }
+        return item;
+      };
+      const items = Array.isArray(value)
+        ? value.map((item, index) => primitive(item, `item at index ${index}`))
+        : Object.entries(value).flatMap(([key, item]) =>
+            item === undefined || item === null ? [] : [key, primitive(item, `value of key ${key}`)]);
+      if (items.length > 0) {
+        encoded.push(`${encodeQueryComponent(name)}=${items.map(encodeQueryComponent).join(DELIMITERS[style.style])}`);
+      }
+    } else if (Array.isArray(value)) {
       value.forEach((item) => serialized.append(name, String(item)));
     } else {
       serialized.append(name, String(value));
     }
   }
-  return serialized.toString() ? serialized : undefined;
+  return {
+    params: serialized.toString() ? serialized : undefined,
+    ...(encoded.length > 0 ? { encodedParams: encoded.join("&") } : {}),
+  };
 }
 
 function serializeHeaders(
@@ -236,8 +270,8 @@ function isAbsoluteURL(url: string): boolean {
   }
 }
 
-function appendParams(url: string, params?: URLSearchParams): string {
-  const serialized = params?.toString();
+function appendParams(url: string, params?: URLSearchParams, encodedParams?: string): string {
+  const serialized = [params?.toString(), encodedParams].filter(Boolean).join("&");
   if (!serialized) {
     return url;
   }

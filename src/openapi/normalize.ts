@@ -96,25 +96,30 @@ const isNullable = (schema: Schema, recursive: ReadonlyMap<string, RecursiveSche
   return Boolean(schema.nullable);
 };
 
-const arraySchemas = (
+const nestedSchemas = (
   schema: Schema,
   recursive: ReadonlyMap<string, RecursiveSchema>,
+  matches: (schema: OpenAPIV3.SchemaObject) => boolean,
   seen = new Set<string>(),
-): OpenAPIV3.ArraySchemaObject[] => {
+): OpenAPIV3.SchemaObject[] => {
   if ("$ref" in schema) {
     const component = recursive.get(schema.$ref);
     if (!component || seen.has(schema.$ref)) return [];
     seen.add(schema.$ref);
-    const arrays = arraySchemas(component.schema, recursive, seen);
+    const found = nestedSchemas(component.schema, recursive, matches, seen);
     seen.delete(schema.$ref);
-    return arrays;
+    return found;
   }
-  const arrays: OpenAPIV3.ArraySchemaObject[] = [];
-  if (schema.type === "array" && "items" in schema) arrays.push(schema as OpenAPIV3.ArraySchemaObject);
+  const found = matches(schema) ? [schema] : [];
   for (const member of schema.oneOf ?? schema.anyOf ?? schema.allOf ?? []) {
-    arrays.push(...arraySchemas(member, recursive, seen));
+    found.push(...nestedSchemas(member, recursive, matches, seen));
   }
-  return arrays;
+  return found;
+};
+
+const isPrimitive = (schema: Schema, recursive: ReadonlyMap<string, RecursiveSchema>): boolean => {
+  const shapes = schemaShapes(schema, recursive);
+  return !["object", "array", "null", "unknown"].some((shape) => shapes.has(shape)) && !isNullable(schema, recursive);
 };
 
 const normalizeParameter = (
@@ -138,7 +143,14 @@ const normalizeParameter = (
 
   const schema = asSchema(value.schema, `${label} parameter ${value.name}`, recursive);
   const shapes = schemaShapes(schema, recursive);
-  if (shapes.has("object")) {
+  const defaultStyle = value.in === "query" || value.in === "cookie" ? "form" : "simple";
+  const style = value.style ?? defaultStyle;
+  const explode = value.explode ?? style === "form";
+  const delimited = style === "spaceDelimited" || style === "pipeDelimited";
+  const commaSeparated = value.in === "query" && style === "form" && !explode;
+  const isPrimitiveSchema = (candidate: Schema) =>
+    isPrimitive(asSchema(candidate, `${label} parameter ${value.name}`, recursive), recursive);
+  if (shapes.has("object") && !commaSeparated) {
     throw new Error(`${label}: object parameter ${value.name} in ${value.in} is not supported`);
   }
   if (shapes.has("unknown")) {
@@ -153,31 +165,32 @@ const normalizeParameter = (
     );
   }
 
-  const defaultStyle = value.in === "query" || value.in === "cookie" ? "form" : "simple";
-  const style = value.style ?? defaultStyle;
-  if (style !== defaultStyle) {
+  if (style !== defaultStyle && !(value.in === "query" && delimited)) {
     throw new Error(`${label}: parameter ${value.name} uses unsupported ${value.in} style ${style}`);
+  }
+  if (delimited && explode) {
+    throw new Error(`${label}: parameter ${value.name} uses unsupported ${value.in} style ${style} with explode=true`);
   }
   if (value.allowReserved) {
     throw new Error(`${label}: parameter ${value.name} uses unsupported allowReserved serialization`);
   }
-  if (value.in === "query" && shapes.has("array") && value.explode === false) {
-    throw new Error(`${label}: array query parameter ${value.name} uses unsupported explode=false serialization`);
-  }
   if (value.in === "path" && shapes.has("array")) {
     throw new Error(`${label}: array path parameter ${value.name} is not supported`);
   }
-  for (const arraySchema of arraySchemas(schema, recursive)) {
-    const itemSchema = asSchema(arraySchema.items, `${label} parameter ${value.name} items`, recursive);
-    const itemShapes = schemaShapes(itemSchema, recursive);
-    if (
-      itemShapes.has("object") ||
-      itemShapes.has("array") ||
-      itemShapes.has("null") ||
-      itemShapes.has("unknown") ||
-      isNullable(itemSchema, recursive)
-    ) {
+  const isArray = (candidate: OpenAPIV3.SchemaObject) => candidate.type === "array" && "items" in candidate;
+  for (const arraySchema of nestedSchemas(schema, recursive, isArray) as OpenAPIV3.ArraySchemaObject[]) {
+    if (!isPrimitive(asSchema(arraySchema.items, `${label} parameter ${value.name} items`, recursive), recursive)) {
       throw new Error(`${label}: parameter ${value.name} uses unsupported complex array items`);
+    }
+  }
+  if (commaSeparated) {
+    const isObject = (candidate: OpenAPIV3.SchemaObject) => schemaShapes(candidate, recursive).has("object");
+    for (const { properties = {}, additionalProperties } of nestedSchemas(schema, recursive, isObject)) {
+      // `additionalProperties: true` allows values of any type.
+      const values = [...Object.values(properties), ...(typeof additionalProperties === "object" ? [additionalProperties] : [])];
+      if (additionalProperties === true || !values.every(isPrimitiveSchema)) {
+        throw new Error(`${label}: parameter ${value.name} uses unsupported complex object properties`);
+      }
     }
   }
 
@@ -187,6 +200,7 @@ const normalizeParameter = (
     location: value.in,
     required: value.in === "path" ? true : Boolean(value.required),
     schema,
+    ...(value.in === "query" ? { style: style as NonNullable<NormalizedParameter["style"]>, explode } : {}),
   };
 };
 

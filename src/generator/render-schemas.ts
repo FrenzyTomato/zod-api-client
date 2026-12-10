@@ -1,7 +1,7 @@
 import { operationSchemas, reachableRecursiveSchemas, schemaChildren } from "../openapi/schema-children.js";
 import type { NormalizedApi, NormalizedErrorResponse, NormalizedOperation, NormalizedParameter, RecursiveSchema, Schema } from "../openapi/types.js";
 import { mergeRecursiveAllOf } from "./merge-recursive-all-of.js";
-import { renderZodSchema } from "./schema-expression.js";
+import { annotatedAllOfMember, renderZodSchema } from "./schema-expression.js";
 import type { RenderOptions } from "./schema-expression.js";
 
 export interface RenderedFile {
@@ -171,7 +171,8 @@ const renderComponentFile = (
     const dependencies = new Set<string>();
     const location = `Recursive schema ${component.name} (${component.cycle})`;
     try {
-      const schema = options.objects !== "strict" && "allOf" in component.schema && component.schema.allOf
+      const schema = options.objects !== "strict" && "allOf" in component.schema && component.schema.allOf &&
+        !annotatedAllOfMember(component.schema)
         ? mergeRecursiveAllOf(component.schema, components)
         : component.schema;
       let type = "";

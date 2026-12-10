@@ -1,0 +1,134 @@
+openapi: 3.0.3
+info:
+  title: Query styles
+  version: "1"
+paths:
+  /search:
+    get:
+      operationId: search
+      tags: [search]
+      parameters:
+        - name: tags
+          in: query
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: color
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: object
+            properties:
+              R:
+                type: integer
+              G:
+                type: string
+        - name: words
+          in: query
+          style: spaceDelimited
+          schema:
+            type: array
+            items:
+              type: string
+        - name: ids
+          in: query
+          style: pipeDelimited
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: repeated
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+        - name: single
+          in: query
+          style: pipeDelimited
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Searched
+  /plain:
+    get:
+      operationId: plain
+      tags: [search]
+      parameters:
+        - name: tags
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        "204":
+          description: Listed
+  /deep:
+    get:
+      operationId: deep
+      tags: [search]
+      parameters:
+        - name: filter
+          in: query
+          style: deepObject
+          schema:
+            type: object
+            properties:
+              name:
+                type: string
+      responses:
+        "204":
+          description: Unsupported
+  /exploded-pipes:
+    get:
+      operationId: explodedPipes
+      tags: [search]
+      parameters:
+        - name: ids
+          in: query
+          style: pipeDelimited
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        "204":
+          description: Unsupported
+  /space-object:
+    get:
+      operationId: spaceObject
+      tags: [search]
+      parameters:
+        - name: color
+          in: query
+          style: spaceDelimited
+          schema:
+            type: object
+            properties:
+              R:
+                type: integer
+      responses:
+        "204":
+          description: Unsupported
+  /header-style:
+    get:
+      operationId: headerStyle
+      tags: [search]
+      parameters:
+        - name: X-Ids
+          in: header
+          style: form
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        "204":
+          description: Unsupported

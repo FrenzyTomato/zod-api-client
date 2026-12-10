@@ -339,6 +339,57 @@ const renderComposition = (
   return renderIntersection(parts, options.objects === "strict");
 };
 
+const ANNOTATIONS = new Set([
+  "allOf", "description", "title", "example", "examples", "default", "deprecated", "readOnly", "writeOnly", "externalDocs",
+]);
+
+// OpenAPI 3.0 ignores $ref siblings, so documents annotate a reference by wrapping it in a one-member allOf.
+export const annotatedAllOfMember = (schema: Schema): Schema | undefined => {
+  if (!("allOf" in schema) || schema.allOf?.length !== 1) return;
+  const annotationsOnly = Object.entries(schema).every(([key, value]) =>
+    ANNOTATIONS.has(key) || key.startsWith("x-") || (key === "nullable" && typeof value === "boolean"));
+  return annotationsOnly ? schema.allOf[0] : undefined;
+};
+
+const isObjectSchema = (schema: Schema, options: RenderOptions): boolean => {
+  const target = "$ref" in schema ? options.resolveReference?.(schema.$ref) : schema;
+  if (!target || "$ref" in target) return false;
+  return target.type === "object" ||
+    (!target.type && Boolean(target.properties || target.additionalProperties !== undefined || target.required));
+};
+
+// Strict mode merges an object allOf into one object, so strictness covers every member's properties.
+const renderMergedAllOf = (
+  schema: OpenAPIV3.SchemaObject,
+  location: string,
+  stack: Set<OpenAPIV3.SchemaObject>,
+  options: RenderOptions,
+  looseObject: boolean,
+): RenderedSchema | undefined => {
+  const { allOf = [], ...own } = schema;
+  if (![own, ...allOf].some((part) => isObjectSchema(part, options))) return;
+  const inlined = new Set<OpenAPIV3.SchemaObject>();
+  const merged = tryMergeObjectAllOf(schema, (ref) => {
+    const target = options.resolveReference?.(ref);
+    if (target && !("$ref" in target)) {
+      // A component already rendered higher up the chain cannot be inlined again.
+      if (stack.has(target)) return undefined;
+      inlined.add(target);
+    }
+    return target;
+  }, true);
+  if (!merged) {
+    options.onAllOfFallback?.(location);
+    return;
+  }
+  for (const target of inlined) stack.add(target);
+  try {
+    return withNullable(renderObject(merged, location, stack, options, looseObject), merged);
+  } finally {
+    for (const target of inlined) stack.delete(target);
+  }
+};
+
 const renderSchemaInternal = (
   schema: Schema,
   location: string,
@@ -347,10 +398,16 @@ const renderSchemaInternal = (
   looseObject = false,
 ): RenderedSchema => {
   if (!schema || typeof schema !== "object") throw new Error(`${location}: unsupported schema`);
+  const member = annotatedAllOfMember(schema);
+  if (member) {
+    const rendered = renderSchemaInternal(member, `${location}.allOf[0]`, stack, options, looseObject);
+    return withNullable(rendered, schema as OpenAPIV3.SchemaObject);
+  }
   if ("$ref" in schema) {
     const target = looseObject && options.objects === "strict" ? options.resolveReference?.(schema.$ref) : undefined;
     let rendered: RenderedSchema;
-    if (target && !("$ref" in target) && (!target.type || target.type === "object") &&
+    // A component already rendered higher up the chain stays a reference.
+    if (target && !("$ref" in target) && !stack.has(target) && (!target.type || target.type === "object") &&
       target.additionalProperties === undefined) {
       // A shared component remains strict at its other use sites.
       if (options.binaryAsFile) options.reference?.(schema.$ref, true);
@@ -375,9 +432,8 @@ const renderSchemaInternal = (
     if (schema.not) throw new Error(`${location}: not schemas are not supported`);
 
     if (schema.allOf && options.objects === "strict") {
-      const merged = tryMergeObjectAllOf(schema, (ref) => options.resolveReference?.(ref), true);
-      if (merged) return withNullable(renderObject(merged, location, stack, options, looseObject), merged);
-      options.onAllOfFallback?.(location);
+      const merged = renderMergedAllOf(schema, location, stack, options, looseObject);
+      if (merged) return merged;
     }
     const composition = renderComposition(schema, location, stack, options, looseObject);
     if (composition) return withNullable(composition, schema);

@@ -30,7 +30,7 @@ const owners = await api.owners.listOwners({ query: { limit: 10 } });
 | --- | --- | --- |
 | OpenAPI 3.0 | `openapi: 3.0.x` | YAML or JSON, including relative external `$ref`s. |
 | OpenAPI 3.1 | `openapi: 3.1.x` | Converted to 3.0 first (`type: [X, "null"]`, `const`, numeric `exclusiveMinimum`, …). |
-| Swagger 2.0 | `swagger: "2.0"` | Converted to OpenAPI 3.0 first. |
+| Swagger 2.0 | `swagger: "2.0"` | Converted to OpenAPI 3.0 first. `type: file` becomes a binary string. |
 | Postman collection v2.0 / v2.1 | `info.schema` | Folders become tags. Schemas are inferred from example bodies and saved responses. |
 | HAR (browser or proxy recording) | `log.entries` | Numeric and UUID path segments become path params. Schemas are inferred from recorded traffic. |
 
@@ -99,7 +99,7 @@ Both sides of a call are checked against the schemas from your API document:
 - **Successful responses** are validated at runtime. Documented JSON error responses are also validated by default. Set `validateErrorResponses: false` to skip error-body validation.
 - **Requests** are type-checked by TypeScript as you write them. With the `validateRequests: true` client option, they're also validated at runtime before anything is sent.
 
-Use `--strict-objects` or set `objects: "strict"` to reject undeclared fields in request and response objects with defined properties. Explicit `additionalProperties` rules still apply. Objects with no properties or with `properties: {}` stay loose, as do header and cookie parameter objects. Compatible `allOf` object members are combined before applying strictness. If a merge is unavailable, the CLI reports the location and uses an intersection with loose defaults for the direct members. Nested objects keep their strictness.
+Use `--strict-objects` or set `objects: "strict"` to reject undeclared fields in request and response objects with defined properties. Explicit `additionalProperties` rules still apply. Objects with no properties or with `properties: {}` stay loose, as do header and cookie parameter objects. Compatible `allOf` object members are combined before applying strictness. If a merge is unavailable, the CLI reports the location and uses an intersection with loose defaults for the direct members. Nested objects keep their strictness. Only `allOf`s where the schema's own keywords or at least one member describe an object are merged or reported. An `allOf` with a single member and only annotations next to it (`description`, `title`, `example(s)`, `default`, `deprecated`, `readOnly`, `writeOnly`, `externalDocs`, `x-*`, and optionally `nullable`) is treated as that member, so a wrapped `$ref` stays a reference to its component. This applies in both object modes.
 
 ```ts
 import { ZodError } from "zod";
@@ -171,7 +171,11 @@ There is one property per API tag (`api.pets`, `api.owners`, …), with one meth
 
 ### Calling endpoints
 
-Path parameters are positional arguments, in the order the document declares them. Everything else goes in a single request object:
+Path parameters are positional arguments, in the order the document declares them. Everything else goes in a single request object.
+
+Query parameters follow the document's `style` and `explode`: `form` (repeated keys by default, or comma-separated with `explode: false`, also for objects whose values are primitives), and `spaceDelimited` or `pipeDelimited` arrays with `explode: false`. Each value is percent-encoded before the delimiter is added, so a delimiter inside a value stays distinguishable. In a `beforeRequest` hook, delimited pairs are in `request.encodedParams` and the other parameters in `request.params`.
+
+
 
 ```ts
 // GET /pets/{petId}
@@ -179,6 +183,10 @@ const pet = await api.pets.getPet(42);
 
 // GET /pets?limit=10&tags=a&tags=b
 const page = await api.pets.listPets({ query: { limit: 10, tags: ["a", "b"] } });
+
+// Query parameters declared with explode: false or a delimited style
+// GET /pets?tags=a,b    (style: form, explode: false; pipeDelimited sends tags=a|b, spaceDelimited tags=a%20b)
+await api.pets.listPets({ query: { tags: ["a", "b"] } });
 
 // Headers and cookies
 await api.pets.listPets({ headers: { "X-Trace-Id": "abc" }, cookies: { session: "s1" } });
@@ -315,7 +323,7 @@ export default defineConfig({
 | `output` | `./generated-api` | Output directory. |
 | `paths` | all | Only generate these API paths. |
 | `ignoreHeaders` | none | Header parameters to leave out of generated requests (case-insensitive). |
-| `strict` | `true` | With `false`, endpoints the generator can't handle are skipped and reported instead of failing the run. |
+| `strict` | `true` | With `false`, each endpoint is test-rendered on its own, and those the generator can't handle are skipped and reported instead of failing the run. A JSON error response schema that can't be rendered is left unvalidated rather than skipping the endpoint. |
 | `objects` | `"loose"` | Set to `"strict"` to reject undeclared fields on objects with defined properties and no explicit `additionalProperties` rule. |
 | `har.hosts` | all | For HAR input, only use requests to these hosts, dropping analytics and CDN noise. |
 
@@ -330,7 +338,7 @@ npx zod-api-client generate [api-document] [options]
 -o, --output <directory>     Set the generated output directory
     --path <api-path>        Generate one API path (repeatable)
     --ignore-header <name>   Omit one request header (repeatable)
-    --lenient                Skip unsupported operations instead of failing
+    --lenient                Skip operations that cannot be generated instead of failing
     --strict-objects         Reject undeclared object fields by default
 -h, --help                   Show help
 -v, --version                Show the package version
@@ -377,7 +385,7 @@ Generation won't overwrite a non-empty folder it didn't create. On later runs, i
 
 - **Recursive OpenAPI component schemas use Zod 4 getters.** Generated types are inferred with `z.infer`. Recursive `allOf` components must combine compatible object schemas, and parsing expects finite data. Recursive components with binary fields cannot be used as multipart schemas.
 - **Postman and HAR give looser types.** They contain examples rather than schemas, so the inferred types have no enums or formats, every parameter is a string, and HAR path params are named `id`, `id2`, and so on. Prefer an OpenAPI document when you have one.
-- **Some HTTP features aren't supported.** Methods other than GET, POST, PUT, PATCH and DELETE are not supported, nor are some parameter styles (such as `deepObject`). Use `--lenient` to skip those endpoints.
+- **Some HTTP features aren't supported.** Methods other than GET, POST, PUT, PATCH and DELETE are not supported. Query parameters support `form`, and `spaceDelimited` or `pipeDelimited` arrays with `explode: false`. Object query parameters need `style: form` with `explode: false` and primitive values. `additionalProperties: true` is rejected, and at runtime an object or array value throws a `TypeError`. `deepObject`, delimited styles with `explode: true` or object values, and non-default styles on path, header and cookie parameters are not supported. Use `--lenient` to skip those endpoints.
 - **Path parameters `.` and `..` throw a `TypeError`.** URLs treat them as relative path segments, so no HTTP client can send them.
 - **Passing `cookies` with Playwright replaces the context's stored cookies** for that call, because it sets the `Cookie` header.
 - **Set a path prefix on `createApiClient`.** A path prefix set only on a Playwright context's own `baseURL` is dropped by Playwright, because generated paths start with `/`. Pass it as the `baseURL` option of `createApiClient` instead.

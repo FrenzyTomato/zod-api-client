@@ -11,6 +11,7 @@ export type {
   CookieValue,
   MultipartPayload,
   PreparedRequest,
+  QuerySerialization,
   RequestOptions,
   UploadFile,
 } from "./types.js";
