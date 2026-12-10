@@ -371,7 +371,6 @@ Generation won't overwrite a non-empty folder it didn't create. On later runs, i
 ## Limitations
 
 - **Recursive OpenAPI component schemas use Zod 4 getters.** Generated types are inferred with `z.infer`. Recursive `allOf` components must combine compatible object schemas, and parsing expects finite data. Recursive components with binary fields cannot be used as multipart schemas.
-
 - **Postman and HAR give looser types.** They contain examples rather than schemas, so the inferred types have no enums or formats, every parameter is a string, and HAR path params are named `id`, `id2`, and so on. Prefer an OpenAPI document when you have one.
 - **Some HTTP features aren't supported.** Methods other than GET, POST, PUT, PATCH and DELETE are not supported, nor are some parameter styles (such as `deepObject`). Use `--lenient` to skip those endpoints.
 - **Path parameters `.` and `..` throw a `TypeError`.** URLs treat them as relative path segments, so no HTTP client can send them.

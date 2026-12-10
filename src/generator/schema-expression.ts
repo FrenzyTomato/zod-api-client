@@ -90,7 +90,7 @@ export interface RenderOptions {
   binaryAsFile?: boolean;
   reference?: (ref: string, binaryAsFile?: boolean) => string | undefined;
   // Only component declarations can have type inference cycles.
-  declareSchema?: (expression: string) => string;
+  declareSchema?: (expression: string, type?: string) => string;
   declarationType?: (annotation: string) => void;
   eagerReference?: (name: string) => void;
   useRecursiveCatchall?: () => void;
@@ -226,8 +226,8 @@ const renderObject = (
 
   const hasGetters = properties.some(([, property]) => property.references);
   // Naming the shape keeps TypeScript from widening nullable and catchall self references.
-  const splitShape = options.declareSchema && stack.size === 1 && hasGetters &&
-    (schema.nullable || typeof schema.additionalProperties === "object");
+  const splitShape = options.declareSchema && hasGetters &&
+    (typeof schema.additionalProperties === "object" || (stack.size === 1 && schema.nullable));
   const fields = splitShape ? options.declareSchema!(`{${shape.join(", ")}}`) : `{${shape.join(", ")}}`;
   let expression = `z.object(${fields})`;
   let additional: RenderedSchema | undefined;
@@ -253,8 +253,12 @@ const renderObject = (
   if (splitShape) {
     const config = additional ? `$catchall<${typeOf(additional)}>` : schema.additionalProperties === false ? "$strict" : "$loose";
     const type = `z.ZodObject<typeof ${fields}, z.core.${config}>`;
-    options.declarationType?.(schema.nullable ? `z.ZodNullable<${type}>` : type);
-    return { expression, unconstrained: false, references: additional?.references };
+    if (stack.size === 1) {
+      options.declarationType?.(schema.nullable ? `z.ZodNullable<${type}>` : type);
+    } else if (!additional?.references) {
+      expression = options.declareSchema!(expression, type);
+    }
+    return { expression, unconstrained: false, references: additional?.references, annotation: () => type };
   }
   if (!additional?.references) return { expression, unconstrained: false };
   const catchall = additional;

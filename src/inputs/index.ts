@@ -46,6 +46,7 @@ const detectFormat = (raw: Json): "3.0" | "3.1" | "swagger2" | "postman" | "har"
 export const loadInput = async (
   source: string,
   options: LoadInputOptions = {},
+  validateSchemas?: (api: NormalizedApi) => void,
 ): Promise<{ api: NormalizedApi; skipped: SkippedOperation[] }> => {
   const raw = parse(await readSource(source)) as Json;
   const format = detectFormat(raw);
@@ -65,7 +66,7 @@ export const loadInput = async (
   }
 
   const recursiveSchemas = await dereferenceSchemas(document);
-  const skipped = options.strict === false ? filterUnsupportedOperations(document, options, recursiveSchemas) : [];
+  const skipped = options.strict === false ? filterUnsupportedOperations(document, options, recursiveSchemas, validateSchemas) : [];
   const api = normalizeOpenApiDocument(document, { paths: options.paths, ignoreHeaders: options.ignoreHeaders }, recursiveSchemas);
   return { api, skipped };
 };

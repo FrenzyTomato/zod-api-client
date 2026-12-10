@@ -21,6 +21,7 @@
           { "$ref": "#/components/schemas/Identity" },
           {
             "type": "object",
+            "additionalProperties": false,
             "required": ["memberships"],
             "properties": {
               "memberships": { "type": "array", "items": { "$ref": "#/components/schemas/UserMembership" } }
@@ -30,7 +31,7 @@
         "nullable": true,
         "additionalProperties": false
       },
-      "Identity": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } },
+      "Identity": { "type": "object", "additionalProperties": false, "required": ["id"], "properties": { "id": { "type": "string" } } },
       "UserMembership": {
         "type": "object",
         "additionalProperties": false,

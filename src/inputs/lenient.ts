@@ -1,6 +1,6 @@
 import type { OpenAPIV3 } from "openapi-types";
 import { normalizeOpenApiDocument } from "../openapi/index.js";
-import type { RecursiveSchema } from "../openapi/types.js";
+import type { NormalizedApi, RecursiveSchema } from "../openapi/types.js";
 
 export interface SkippedOperation {
   operation: string;
@@ -14,6 +14,7 @@ export const filterUnsupportedOperations = (
   document: OpenAPIV3.Document,
   options: { paths?: string[]; ignoreHeaders?: string[] },
   recursiveSchemas: ReadonlyMap<string, RecursiveSchema>,
+  validateSchemas?: (api: NormalizedApi) => void,
 ): SkippedOperation[] => {
   const skipped: SkippedOperation[] = [];
   for (const [path, pathItem] of Object.entries(document.paths)) {
@@ -31,7 +32,8 @@ export const filterUnsupportedOperations = (
         paths: { [path]: { ...(item.parameters ? { parameters: item.parameters } : {}), [method]: item[method] } },
       } as OpenAPIV3.Document;
       try {
-        normalizeOpenApiDocument(copy, { ignoreHeaders: options.ignoreHeaders }, recursiveSchemas);
+        const api = normalizeOpenApiDocument(copy, { ignoreHeaders: options.ignoreHeaders }, recursiveSchemas);
+        if (api.recursiveSchemas?.size) validateSchemas?.(api);
       } catch (error) {
         delete item[method];
         skipped.push({
@@ -40,7 +42,7 @@ export const filterUnsupportedOperations = (
         });
       }
     }
-    if (!METHODS.some((method) => item[method])) delete document.paths[path];
+    if (!options.paths && !METHODS.some((method) => item[method])) delete document.paths[path];
   }
   return skipped;
 };

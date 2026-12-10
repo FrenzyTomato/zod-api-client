@@ -1,4 +1,5 @@
 import { toPascalCase } from "../openapi/naming.js";
+import { schemaChildren } from "../openapi/schema-children.js";
 import type { NormalizedApi, NormalizedOperation, NormalizedParameter, RecursiveSchema, Schema } from "../openapi/types.js";
 import { mergeRecursiveAllOf } from "./merge-recursive-all-of.js";
 import { renderZodSchema } from "./schema-expression.js";
@@ -111,10 +112,7 @@ const containsBinary = (
     return Boolean(target && containsBinary(target.schema, components, seen));
   }
   if (schema.type === "string" && schema.format === "binary") return true;
-  const children = [...Object.values(schema.properties ?? {}), ...(schema.allOf ?? []), ...(schema.anyOf ?? []), ...(schema.oneOf ?? [])];
-  if ("items" in schema && schema.items) children.push(schema.items);
-  if (typeof schema.additionalProperties === "object") children.push(schema.additionalProperties);
-  return children.some((child) => containsBinary(child, components, seen));
+  return schemaChildren(schema).some((child) => containsBinary(child, components, seen));
 };
 
 export const renderSchemaFiles = (api: NormalizedApi): RenderedFile[] => {
@@ -132,12 +130,12 @@ export const renderSchemaFiles = (api: NormalizedApi): RenderedFile[] => {
       names.set(ref, `${name}Schema`);
     }
 
-    const declarations = new Map<string, string>();
-    const declareSchema = (expression: string): string => {
+    const declarations = new Map<string, { name: string; type?: string }>();
+    const declareSchema = (expression: string, type?: string): string => {
       const previous = declarations.get(expression);
-      if (previous) return previous;
+      if (previous) return previous.name;
       const name = `schema${declarations.size + 1}`;
-      declarations.set(expression, name);
+      declarations.set(expression, { name, type });
       return name;
     };
     let usesRecursiveCatchall = false;
@@ -183,7 +181,9 @@ export const renderSchemaFiles = (api: NormalizedApi): RenderedFile[] => {
 export type ${typeName} = z.infer<typeof ${name}>;`);
     };
     for (const name of named.keys()) emit(name);
-    const helpers = [...declarations].map(([expression, name]) => `const ${name} = ${expression};`);
+    const helpers = [...declarations].map(
+      ([expression, { name, type }]) => `const ${name}${type ? `: ${type}` : ""} = ${expression};`,
+    );
     if (usesRecursiveCatchall) {
       helpers.unshift(`const objectWithCatchall = <Shape extends z.core.$ZodShape, Catchall extends z.ZodType>(
   shape: Shape, catchall: Catchall,

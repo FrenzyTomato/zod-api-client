@@ -164,10 +164,11 @@ export const dereferenceSchemas = async (document: OpenAPIV3.Document): Promise<
     });
   } catch (error) {
     if (!(error instanceof Error) || !error.message.startsWith("Circular $ref pointer")) throw error;
-    const pointer = error.message.slice(error.message.indexOf("#"));
+    const hash = error.message.indexOf("#");
+    const detail = hash === -1 ? error.message : `at ${error.message.slice(hash)}`;
     const cycle = remainingCycle(document);
     throw new Error(
-      `Unsupported schema cycle ${cycle ?? `at ${pointer}`}: recursive refs must target component schemas`,
+      `Unsupported schema cycle ${cycle ?? detail}: recursive refs must target component schemas`,
     );
   }
 

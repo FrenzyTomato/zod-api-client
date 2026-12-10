@@ -56,7 +56,8 @@ export const mergeRecursiveAllOf = (
       let additionalProperties: OpenAPIV3.NonArraySchemaObject["additionalProperties"];
       let minProperties: number | undefined;
       let maxProperties: number | undefined;
-      for (const part of [...parts, own]) {
+      const shapes = hasOwnShape ? [...parts, own] : parts;
+      for (const part of shapes) {
         for (const [name, property] of Object.entries(part.properties ?? {})) {
           const previous = properties.get(name);
           properties.set(name, previous ? { allOf: [previous, property] } : property);
@@ -74,7 +75,11 @@ export const mergeRecursiveAllOf = (
         type: "object",
         properties: Object.fromEntries(properties),
         required: [...required],
-        additionalProperties,
+        // Zod intersections reject unknown keys only if every member rejects them.
+        additionalProperties:
+          additionalProperties === false && shapes.some((part) => part.additionalProperties !== false)
+            ? undefined
+            : additionalProperties,
         minProperties,
         maxProperties,
         nullable: nullable || (!hasOwnShape && parts.every((part) => part.nullable)),

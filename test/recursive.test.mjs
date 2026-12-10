@@ -126,6 +126,37 @@ assert.deepEqual(UserSchema.parse(nested), nested);
 assert.equal(UserSchema.safeParse({ ...nested, user: { id: "2", role: 123 } }).success, false);
 `,
   },
+  ...[false, true].map((allStrict) => ({
+    name: `allOf additional properties with ${allStrict ? "all strict" : "strict and loose"} members`,
+    fixture: "recursive-membership.json",
+    edit(doc) {
+      const strict = {
+        type: "object",
+        additionalProperties: false,
+        required: ["id"],
+        properties: { id: { type: "string" }, next: { $ref: "#/components/schemas/User" } },
+      };
+      const extra = { type: "object", additionalProperties: !allStrict, properties: { code: { type: "string" } } };
+      doc.components.schemas.User = { allOf: [strict, extra] };
+      const flat = { ...strict, properties: { id: { type: "string" }, next: { type: "object" } } };
+      const operation = structuredClone(doc.paths["/users"].get);
+      operation.operationId = "getFlat";
+      operation.responses[200].content["application/json"].schema = { allOf: [flat, extra] };
+      doc.paths["/flat"] = { get: operation };
+    },
+    imports: "UserSchema, DefaultSchema",
+    check: `
+type User = z.infer<typeof UserSchema>;
+type Check = Expect<Equal<NonNullable<User["next"]>["id"], string>>;
+const allowed = { id: "root", code: "ok", next: { id: "child", code: "ok" } };
+assert.deepEqual(UserSchema.parse(allowed), allowed);
+assert.deepEqual(DefaultSchema.getFlatSchema.parse(allowed), allowed);
+const extra = { ...allowed, extra: true };
+assert.equal(UserSchema.safeParse(extra).success, ${!allStrict});
+assert.equal(DefaultSchema.getFlatSchema.safeParse(extra).success, ${!allStrict});
+assert.equal(UserSchema.safeParse({ id: "root", next: { id: "child", extra: true } }).success, ${!allStrict});
+`,
+  })),
   {
     name: "recursion through a nested JSON Pointer",
     fixture: "recursive-node.json",
@@ -145,6 +176,27 @@ type Nested = Expect<Equal<Inferred["children"][number]["node"], Inferred>>;
 const nested = { label: "a", children: [{ node: { label: "b", children: [] } }] };
 assert.deepEqual(Node2Schema.parse(nested), nested);
 assert.equal(Node2Schema.safeParse({ label: "a", children: [{ node: { label: 5, children: [] } }] }).success, false);
+`,
+  },
+  {
+    name: "nested recursive getter on an object with a catchall",
+    fixture: "recursive-node.json",
+    edit(doc) {
+      doc.components.schemas.Node.properties.meta = {
+        type: "object",
+        additionalProperties: { type: "string" },
+        properties: { n: { $ref: "#/components/schemas/Node" } },
+      };
+    },
+    imports: "Node2Schema",
+    check: `
+type Node = z.infer<typeof Node2Schema>;
+type Link = Expect<Equal<NonNullable<Node["meta"]>["n"], Node | undefined>>;
+type Extra = Expect<Equal<NonNullable<Node["meta"]>["other"], string>>;
+const nested = { label: "root", children: [], meta: { other: "ok", n: { label: "child", children: [] } } };
+assert.deepEqual(Node2Schema.parse(nested), nested);
+assert.equal(Node2Schema.safeParse({ ...nested, meta: { other: 123 } }).success, false);
+assert.equal(Node2Schema.safeParse({ ...nested, meta: { n: { label: 123, children: [] } } }).success, false);
 `,
   },
   {
@@ -261,6 +313,53 @@ test("reports a cyclic binary multipart schema before emitting the wrong type", 
     generate({ input, output: path.join(directory, "api") }),
     /Node -> Node.*binary multipart fields/,
   );
+});
+
+test("lenient generation skips each endpoint with an unsupported recursive schema", async (context) => {
+  const directory = await workspace(context);
+  const input = path.join(directory, "mixed.json");
+  const doc = JSON.parse(await readFile(fixture("recursive-node.json"), "utf8"));
+  const { schemas } = doc.components;
+  const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
+  const response = (schema) => ({ 200: { description: "OK", content: { "application/json": { schema } } } });
+  schemas.Node.properties.upload = { type: "string", format: "binary" };
+  schemas.BadAllOf = { allOf: [{ type: "object", properties: { next: ref("BadAllOf") } }, { type: "number" }] };
+  schemas.BadArray = { type: "array", items: ref("BadArray") };
+  doc.paths["/all-of"] = { get: { responses: response(ref("BadAllOf")) } };
+  doc.paths["/array"] = { get: { responses: response(ref("BadArray")) } };
+  doc.paths["/multipart"] = {
+    post: {
+      requestBody: { content: { "multipart/form-data": { schema: ref("Node") } } },
+      responses: { 204: { description: "No content" } },
+    },
+  };
+  doc.paths["/health"] = { get: { responses: response({ type: "boolean" }) } };
+  await writeFile(input, JSON.stringify(doc));
+
+  const output = path.join(directory, "api");
+  const result = await generate({ input, output, strict: false });
+  assert.equal(result.operationCount, 2);
+  assert.deepEqual(
+    result.skipped.map(({ operation }) => operation),
+    ["GET /all-of", "GET /array", "POST /multipart"],
+  );
+  assert.match(result.skipped[0].reason, /BadAllOf -> BadAllOf.*allOf/);
+  assert.match(result.skipped[1].reason, /BadArray -> BadArray.*object property/);
+  assert.match(result.skipped[2].reason, /Node -> Node.*binary multipart/);
+  const components = await readFile(path.join(output, "components.ts"), "utf8");
+  assert.match(components, /export const Node2Schema/);
+  assert.doesNotMatch(components, /BadAllOf|BadArray/);
+
+  const selected = await generate({ input, output, paths: ["/health"] });
+  assert.equal(selected.operationCount, 1);
+  assert.ok(!selected.files.includes("components.ts"));
+  assert.doesNotMatch(await readFile(path.join(output, "index.ts"), "utf8"), /components/);
+  await assert.rejects(readFile(path.join(output, "components.ts")), { code: "ENOENT" });
+
+  const skipped = await generate({ input, output, paths: ["/array"], strict: false });
+  assert.equal(skipped.operationCount, 0);
+  assert.equal(skipped.skipped[0].operation, "GET /array");
+  assert.ok(!skipped.files.includes("components.ts"));
 });
 
 // Digests include the bytes and paths of every output file from the previous generator.

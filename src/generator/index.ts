@@ -28,12 +28,7 @@ export const GENERATOR_VERSION = "0.3.0";
 export const generate = async (options: GeneratorOptions): Promise<GenerationResult> => {
   const input = /^https?:\/\//i.test(options.input) ? options.input : path.resolve(options.input);
   const output = path.resolve(options.output ?? "generated-api");
-  const { api, skipped } = await loadInput(input, {
-    paths: options.paths,
-    ignoreHeaders: options.ignoreHeaders,
-    strict: options.strict,
-    har: options.har,
-  });
+  const { api, skipped } = await loadInput(input, options, renderSchemaFiles);
   const inputHash = api.inputHash;
   const files = await formatRenderedFiles([...renderSchemaFiles(api), ...renderClientFiles(api), renderIndexFile(api)]);
   const marker = await writeGeneratedOutput(output, files, {
