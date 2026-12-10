@@ -11,6 +11,7 @@ import { filterUnsupportedOperations } from "./lenient.js";
 import type { SkippedOperation } from "./lenient.js";
 import { convertOpenApi31 } from "./openapi31.js";
 import { convertPostman } from "./postman.js";
+import { dereferenceSchemas } from "./recursive-schemas.js";
 import { convertSwagger2 } from "./swagger2.js";
 
 export interface LoadInputOptions {
@@ -63,11 +64,8 @@ export const loadInput = async (
     document = converted as OpenAPIV3.Document;
   }
 
-  document = (await SwaggerParser.dereference(document, {
-    dereference: { circular: false },
-    resolve: { http: false },
-  })) as OpenAPIV3.Document;
-  const skipped = options.strict === false ? filterUnsupportedOperations(document, options) : [];
-  const api = normalizeOpenApiDocument(document, { paths: options.paths, ignoreHeaders: options.ignoreHeaders });
+  const recursiveSchemas = await dereferenceSchemas(document);
+  const skipped = options.strict === false ? filterUnsupportedOperations(document, options, recursiveSchemas) : [];
+  const api = normalizeOpenApiDocument(document, { paths: options.paths, ignoreHeaders: options.ignoreHeaders }, recursiveSchemas);
   return { api, skipped };
 };

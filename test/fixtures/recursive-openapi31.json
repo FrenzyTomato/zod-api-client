@@ -1,0 +1,30 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Recursive OpenAPI 3.1", "version": "1" },
+  "paths": {
+    "/sites": {
+      "get": {
+        "operationId": "getSite",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Site" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Site": {
+        "type": ["object", "null"],
+        "additionalProperties": false,
+        "required": ["name", "sites"],
+        "properties": {
+          "name": { "type": "string" },
+          "sites": { "type": "array", "items": { "$ref": "#/components/schemas/Site" } }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Recursive membership", "version": "1" },
+  "paths": {
+    "/users": {
+      "get": {
+        "operationId": "getUser",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "User": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Identity" },
+          {
+            "type": "object",
+            "required": ["memberships"],
+            "properties": {
+              "memberships": { "type": "array", "items": { "$ref": "#/components/schemas/UserMembership" } }
+            }
+          }
+        ],
+        "nullable": true,
+        "additionalProperties": false
+      },
+      "Identity": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } },
+      "UserMembership": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role"],
+        "properties": {
+          "role": { "type": "string" },
+          "user": { "$ref": "#/components/schemas/User" }
+        }
+      }
+    }
+  }
+}

@@ -12,6 +12,8 @@ import type {
   NormalizedParameter,
   NormalizedRequestBody,
   NormalizedResponse,
+  RecursiveSchema,
+  Schema,
 } from "./types.js";
 
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
@@ -25,19 +27,33 @@ const REQUEST_MEDIA: Record<string, Pick<NormalizedRequestBody, "mediaType" | "k
 const operationLabel = (method: string, path: string): string => `${method.toUpperCase()} ${path}`;
 
 const asSchema = (
-  schema: OpenAPIV3.ReferenceObject | OpenAPIV3.SchemaObject | undefined,
+  schema: Schema | undefined,
   location: string,
-): OpenAPIV3.SchemaObject => {
+  recursive: ReadonlyMap<string, RecursiveSchema>,
+): Schema => {
   if (!schema) {
     return {};
   }
-  if ("$ref" in schema) {
+  if ("$ref" in schema && !recursive.has(schema.$ref)) {
     throw new Error(`${location}: unresolved schema reference ${schema.$ref}`);
   }
   return schema;
 };
 
-const schemaShapes = (schema: OpenAPIV3.SchemaObject): Set<string> => {
+const schemaShapes = (
+  schema: Schema,
+  recursive: ReadonlyMap<string, RecursiveSchema>,
+  seen = new Set<string>(),
+): Set<string> => {
+  if ("$ref" in schema) {
+    const component = recursive.get(schema.$ref);
+    if (!component) return new Set(["unknown"]);
+    if (seen.has(schema.$ref)) return new Set();
+    seen.add(schema.$ref);
+    const shapes = schemaShapes(component.schema, recursive, seen);
+    seen.delete(schema.$ref);
+    return shapes;
+  }
   const shapes = new Set<string>();
   if (schema.type) shapes.add(schema.type);
   else if (schema.properties || schema.additionalProperties !== undefined) shapes.add("object");
@@ -52,8 +68,8 @@ const schemaShapes = (schema: OpenAPIV3.SchemaObject): Set<string> => {
   const composition = schema.oneOf ?? schema.anyOf ?? schema.allOf;
   if (composition) {
     for (const member of composition) {
-      if (!("$ref" in member)) {
-        for (const shape of schemaShapes(member)) shapes.add(shape);
+      if (!("$ref" in member) || recursive.has(member.$ref)) {
+        for (const shape of schemaShapes(member, recursive, seen)) shapes.add(shape);
       }
     }
   }
@@ -61,16 +77,39 @@ const schemaShapes = (schema: OpenAPIV3.SchemaObject): Set<string> => {
   return shapes;
 };
 
-const schemaShape = (schema: OpenAPIV3.SchemaObject): string | undefined => {
-  const shapes = schemaShapes(schema);
+const schemaShape = (schema: Schema, recursive: ReadonlyMap<string, RecursiveSchema>): string | undefined => {
+  const shapes = schemaShapes(schema, recursive);
   return shapes.size === 1 ? [...shapes][0] : undefined;
 };
 
-const arraySchemas = (schema: OpenAPIV3.SchemaObject): OpenAPIV3.ArraySchemaObject[] => {
+const isNullable = (schema: Schema, recursive: ReadonlyMap<string, RecursiveSchema>): boolean => {
+  const seen = new Set<string>();
+  while ("$ref" in schema) {
+    if ("nullable" in schema && schema.nullable === true) return true;
+    if (seen.has(schema.$ref)) return false;
+    seen.add(schema.$ref);
+    schema = recursive.get(schema.$ref)?.schema ?? {};
+  }
+  return Boolean(schema.nullable);
+};
+
+const arraySchemas = (
+  schema: Schema,
+  recursive: ReadonlyMap<string, RecursiveSchema>,
+  seen = new Set<string>(),
+): OpenAPIV3.ArraySchemaObject[] => {
+  if ("$ref" in schema) {
+    const component = recursive.get(schema.$ref);
+    if (!component || seen.has(schema.$ref)) return [];
+    seen.add(schema.$ref);
+    const arrays = arraySchemas(component.schema, recursive, seen);
+    seen.delete(schema.$ref);
+    return arrays;
+  }
   const arrays: OpenAPIV3.ArraySchemaObject[] = [];
   if (schema.type === "array" && "items" in schema) arrays.push(schema as OpenAPIV3.ArraySchemaObject);
   for (const member of schema.oneOf ?? schema.anyOf ?? schema.allOf ?? []) {
-    if (!("$ref" in member)) arrays.push(...arraySchemas(member));
+    arrays.push(...arraySchemas(member, recursive, seen));
   }
   return arrays;
 };
@@ -79,6 +118,7 @@ const normalizeParameter = (
   value: OpenAPIV3.ReferenceObject | OpenAPIV3.ParameterObject,
   label: string,
   ignoreHeaders: Set<string>,
+  recursive: ReadonlyMap<string, RecursiveSchema>,
 ): NormalizedParameter | undefined => {
   if ("$ref" in value) {
     throw new Error(`${label}: unresolved parameter reference ${value.$ref}`);
@@ -93,8 +133,8 @@ const normalizeParameter = (
     throw new Error(`${label}: parameter ${value.name} uses unsupported content-based schema`);
   }
 
-  const schema = asSchema(value.schema, `${label} parameter ${value.name}`);
-  const shapes = schemaShapes(schema);
+  const schema = asSchema(value.schema, `${label} parameter ${value.name}`, recursive);
+  const shapes = schemaShapes(schema, recursive);
   if (shapes.has("object")) {
     throw new Error(`${label}: object parameter ${value.name} in ${value.in} is not supported`);
   }
@@ -103,7 +143,7 @@ const normalizeParameter = (
   }
   if (
     value.in === "cookie" &&
-    (schema.nullable || [...shapes].some((shape) => !["string", "number", "integer", "boolean"].includes(shape)))
+    (isNullable(schema, recursive) || [...shapes].some((shape) => !["string", "number", "integer", "boolean"].includes(shape)))
   ) {
     throw new Error(
       `${label}: cookie parameter ${value.name} must use a primitive string, number, or boolean schema`,
@@ -124,15 +164,15 @@ const normalizeParameter = (
   if (value.in === "path" && shapes.has("array")) {
     throw new Error(`${label}: array path parameter ${value.name} is not supported`);
   }
-  for (const arraySchema of arraySchemas(schema)) {
-    const itemSchema = asSchema(arraySchema.items, `${label} parameter ${value.name} items`);
-    const itemShapes = schemaShapes(itemSchema);
+  for (const arraySchema of arraySchemas(schema, recursive)) {
+    const itemSchema = asSchema(arraySchema.items, `${label} parameter ${value.name} items`, recursive);
+    const itemShapes = schemaShapes(itemSchema, recursive);
     if (
       itemShapes.has("object") ||
       itemShapes.has("array") ||
       itemShapes.has("null") ||
       itemShapes.has("unknown") ||
-      itemSchema.nullable
+      isNullable(itemSchema, recursive)
     ) {
       throw new Error(`${label}: parameter ${value.name} uses unsupported complex array items`);
     }
@@ -162,6 +202,7 @@ const mergeParameters = (
 const normalizeRequestBody = (
   value: OpenAPIV3.ReferenceObject | OpenAPIV3.RequestBodyObject | undefined,
   label: string,
+  recursive: ReadonlyMap<string, RecursiveSchema>,
 ): NormalizedRequestBody | undefined => {
   if (!value) return undefined;
   if ("$ref" in value) {
@@ -175,8 +216,8 @@ const normalizeRequestBody = (
   // alternatives, its first supported content entry is the selected shape.
   const [mediaType, media] = supported[0];
   const mapped = REQUEST_MEDIA[mediaType];
-  const schema = asSchema(media.schema, `${label} request body`);
-  if (mapped.kind !== "data" && (schemaShape(schema) !== "object" || schema.nullable)) {
+  const schema = asSchema(media.schema, `${label} request body`, recursive);
+  if (mapped.kind !== "data" && (schemaShape(schema, recursive) !== "object" || isNullable(schema, recursive))) {
     throw new Error(`${label}: ${mediaType} request body must use a non-nullable object schema`);
   }
   return {
@@ -193,7 +234,11 @@ const responseKind = (mediaType: string): "json" | "text" | undefined => {
   return undefined;
 };
 
-const normalizeResponses = (responses: OpenAPIV3.ResponsesObject, label: string): NormalizedResponse[] => {
+const normalizeResponses = (
+  responses: OpenAPIV3.ResponsesObject,
+  label: string,
+  recursive: ReadonlyMap<string, RecursiveSchema>,
+): NormalizedResponse[] => {
   const normalized: NormalizedResponse[] = [];
   for (const [status, value] of Object.entries(responses)) {
     if (!/^2(?:\d{2}|XX)$/i.test(status)) continue;
@@ -225,7 +270,7 @@ const normalizeResponses = (responses: OpenAPIV3.ResponsesObject, label: string)
         schema:
           selected.body === "text" && !selected.media.schema
             ? ({ type: "string" } as OpenAPIV3.SchemaObject)
-            : asSchema(selected.media.schema, `${label} response ${status} ${selected.mediaType}`),
+            : asSchema(selected.media.schema, `${label} response ${status} ${selected.mediaType}`, recursive),
       });
     }
   }
@@ -298,6 +343,7 @@ const generatedSymbols = (
 export const normalizeOpenApiDocument = (
   document: OpenAPIV3.Document,
   options: NormalizeOptions = {},
+  recursive: ReadonlyMap<string, RecursiveSchema> = new Map(),
 ): NormalizedApi => {
   if (!document.openapi?.startsWith("3.0.")) {
     throw new Error(`Unsupported OpenAPI version ${document.openapi ?? "unknown"}; expected OpenAPI 3.0.x`);
@@ -327,7 +373,7 @@ export const normalizeOpenApiDocument = (
       const name = makeOperationName(operation, method, path);
       const tag = operation.tags?.[0] ?? "default";
       const parameters = mergeParameters(pathValue.parameters, operation.parameters)
-        .map((parameter) => normalizeParameter(parameter, label, ignoreHeaders))
+        .map((parameter) => normalizeParameter(parameter, label, ignoreHeaders, recursive))
         .filter((parameter): parameter is NormalizedParameter => parameter !== undefined);
       const byLocation = {
         path: parameters.filter((parameter) => parameter.location === "path"),
@@ -343,7 +389,7 @@ export const normalizeOpenApiDocument = (
         throw new Error(`${label}: missing path parameter definition(s): ${missingParameters.join(", ")}`);
       }
 
-      const requestBody = normalizeRequestBody(operation.requestBody, label);
+      const requestBody = normalizeRequestBody(operation.requestBody, label, recursive);
       const argumentNames = byLocation.path.map((parameter) => parameter.argumentName);
       const duplicateArgument = argumentNames.find((name, index) => argumentNames.indexOf(name) !== index);
       if (duplicateArgument) {
@@ -367,7 +413,7 @@ export const normalizeOpenApiDocument = (
         tag,
         parameters: byLocation,
         requestBody,
-        responses: normalizeResponses(operation.responses, label),
+        responses: normalizeResponses(operation.responses, label, recursive),
       });
     }
   }
@@ -449,6 +495,7 @@ export const normalizeOpenApiDocument = (
   return {
     inputHash: createHash("sha256").update(JSON.stringify(document)).digest("hex"),
     groups,
+    ...(recursive.size ? { recursiveSchemas: recursive } : {}),
   };
 };
 

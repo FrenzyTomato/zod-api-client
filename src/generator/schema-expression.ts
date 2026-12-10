@@ -1,26 +1,37 @@
 import type { OpenAPIV3 } from "openapi-types";
+import type { Schema } from "../openapi/types.js";
 
 interface RenderedSchema {
   expression: string;
   unconstrained: boolean;
+  references?: Set<string>;
+  annotation?: (typeOf: (schema: RenderedSchema) => string) => string;
 }
+
+const withReferences = (
+  expression: string,
+  members: RenderedSchema[],
+  annotation: NonNullable<RenderedSchema["annotation"]>,
+): RenderedSchema => {
+  const references = new Set(members.flatMap((member) => [...(member.references ?? [])]));
+  return { expression, unconstrained: false, ...(references.size && { references, annotation }) };
+};
+
+const wrap = (schema: RenderedSchema, expression: string, constructor: string): RenderedSchema => ({
+  expression,
+  unconstrained: false,
+  references: schema.references,
+  annotation: schema.annotation ? (typeOf) => `z.${constructor}<${typeOf(schema)}>` : undefined,
+});
 
 const unknownSchema = (): RenderedSchema => ({
   expression: "z.unknown()",
   unconstrained: true,
 });
 
-const referencedSchema = (
-  schema: OpenAPIV3.ReferenceObject | OpenAPIV3.SchemaObject,
-  location: string,
-): OpenAPIV3.SchemaObject => {
-  if ("$ref" in schema) throw new Error(`${location}: unresolved schema reference ${schema.$ref}`);
-  return schema;
-};
-
 const withNullable = (rendered: RenderedSchema, schema: OpenAPIV3.SchemaObject): RenderedSchema =>
   schema.nullable && !rendered.unconstrained
-    ? { ...rendered, expression: `${rendered.expression}.nullable()` }
+    ? wrap(rendered, `${rendered.expression}.nullable()`, "ZodNullable")
     : rendered;
 
 const unique = (schemas: RenderedSchema[]): RenderedSchema[] => {
@@ -36,22 +47,25 @@ const renderUnion = (schemas: RenderedSchema[]): RenderedSchema => {
   if (schemas.some((schema) => schema.unconstrained)) return unknownSchema();
   const members = unique(schemas);
   if (members.length === 1) return members[0];
-  return {
-    expression: `z.union([${members.map((schema) => schema.expression).join(", ")}])`,
-    unconstrained: false,
-  };
+  return withReferences(
+    `z.union([${members.map((schema) => schema.expression).join(", ")}])`,
+    members,
+    (typeOf) => `z.ZodUnion<readonly [${members.map(typeOf).join(", ")}]>`,
+  );
 };
 
 const renderIntersection = (schemas: RenderedSchema[]): RenderedSchema => {
   const members = unique(schemas.filter((schema) => !schema.unconstrained));
   if (members.length === 0) return unknownSchema();
-  if (members.length === 1) return members[0];
-  return {
-    expression: members
-      .slice(1)
-      .reduce((left, right) => `z.intersection(${left}, ${right.expression})`, members[0].expression),
-    unconstrained: false,
-  };
+  return members.slice(1).reduce(
+    (left, right) =>
+      withReferences(
+        `z.intersection(${left.expression}, ${right.expression})`,
+        [left, right],
+        (typeOf) => `z.ZodIntersection<${typeOf(left)}, ${typeOf(right)}>`,
+      ),
+    members[0],
+  );
 };
 
 const renderConstant = (value: unknown, location: string): string => {
@@ -74,6 +88,12 @@ const renderConstant = (value: unknown, location: string): string => {
 
 export interface RenderOptions {
   binaryAsFile?: boolean;
+  reference?: (ref: string, binaryAsFile?: boolean) => string | undefined;
+  // Only component declarations can have type inference cycles.
+  declareSchema?: (expression: string) => string;
+  declarationType?: (annotation: string) => void;
+  eagerReference?: (name: string) => void;
+  useRecursiveCatchall?: () => void;
 }
 
 const renderEnum = (values: unknown[], location: string): RenderedSchema => {
@@ -181,42 +201,67 @@ const renderObject = (
   location: string,
   stack: Set<OpenAPIV3.SchemaObject>,
   options: RenderOptions,
-): string => {
+): RenderedSchema => {
   const required = new Set(schema.required ?? []);
+  const typeOf = (schema: RenderedSchema): string =>
+    schema.annotation?.(typeOf) ?? `typeof ${options.declareSchema!(schema.expression)}`;
   const properties = Object.entries(schema.properties ?? {}).map(([name, property]) => {
-    const rendered = renderSchemaInternal(
-      referencedSchema(property, `${location}.properties.${name}`),
-      `${location}.properties.${name}`,
-      stack,
-      options,
-    );
-    const expression = !required.has(name)
-      ? `${rendered.expression}.optional()`
-      : rendered.unconstrained
-        ? requiredValue()
-        : rendered.expression;
-    return `${JSON.stringify(name)}: ${expression}`;
+    let rendered = renderSchemaInternal(property, `${location}.properties.${name}`, stack, options);
+    if (!required.has(name)) {
+      rendered = wrap(rendered, `${rendered.expression}.optional()`, "ZodOptional");
+    } else if (rendered.unconstrained) {
+      rendered = { expression: requiredValue(), unconstrained: false };
+    }
+    return [name, rendered] as const;
   });
   for (const name of required) {
-    if (!(name in (schema.properties ?? {}))) properties.push(`${JSON.stringify(name)}: ${requiredValue()}`);
+    if (!(name in (schema.properties ?? {}))) properties.push([name, { expression: requiredValue(), unconstrained: false }]);
   }
+  const shape = properties.map(([name, rendered]) => {
+    const key = JSON.stringify(name);
+    if (!rendered.references) return `${key}: ${rendered.expression}`;
+    const annotation = options.declareSchema ? `: ${typeOf(rendered)}` : "";
+    return `get ${key}()${annotation} { return ${rendered.expression}; }`;
+  });
 
-  let expression = `z.object({${properties.join(", ")}})`;
+  const hasGetters = properties.some(([, property]) => property.references);
+  // Naming the shape keeps TypeScript from widening nullable and catchall self references.
+  const splitShape = options.declareSchema && stack.size === 1 && hasGetters &&
+    (schema.nullable || typeof schema.additionalProperties === "object");
+  const fields = splitShape ? options.declareSchema!(`{${shape.join(", ")}}`) : `{${shape.join(", ")}}`;
+  let expression = `z.object(${fields})`;
+  let additional: RenderedSchema | undefined;
   if (schema.additionalProperties === false) {
-    expression += ".strict()";
+    expression = hasGetters ? `z.strictObject(${fields})` : `${expression}.strict()`;
   } else if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
-    const additional = referencedSchema(schema.additionalProperties, `${location}.additionalProperties`);
-    expression += `.catchall(${renderSchemaInternal(additional, `${location}.additionalProperties`, stack, options).expression})`;
+    additional = renderSchemaInternal(schema.additionalProperties, `${location}.additionalProperties`, stack, options);
+    if (hasGetters && options.useRecursiveCatchall) {
+      options.useRecursiveCatchall();
+      expression = `objectWithCatchall(${fields}, ${additional.expression})`;
+    } else {
+      expression += `.catchall(${additional.expression})`;
+    }
   } else {
-    expression += ".passthrough()";
+    expression = hasGetters ? `z.looseObject(${fields})` : `${expression}.passthrough()`;
   }
-  if (schema.minProperties !== undefined) {
-    expression += `.refine((value) => Object.keys(value).length >= ${schema.minProperties}, "Object has too few properties")`;
+  const check = (condition: string, message: string): string => {
+    const args = `(value) => Object.keys(value).length ${condition}, ${JSON.stringify(message)}`;
+    return hasGetters && options.declareSchema ? `.check(z.refine<object>(${args}))` : `.refine(${args})`;
+  };
+  if (schema.minProperties !== undefined) expression += check(`>= ${schema.minProperties}`, "Object has too few properties");
+  if (schema.maxProperties !== undefined) expression += check(`<= ${schema.maxProperties}`, "Object has too many properties");
+  if (splitShape) {
+    const config = additional ? `$catchall<${typeOf(additional)}>` : schema.additionalProperties === false ? "$strict" : "$loose";
+    const type = `z.ZodObject<typeof ${fields}, z.core.${config}>`;
+    options.declarationType?.(schema.nullable ? `z.ZodNullable<${type}>` : type);
+    return { expression, unconstrained: false, references: additional?.references };
   }
-  if (schema.maxProperties !== undefined) {
-    expression += `.refine((value) => Object.keys(value).length <= ${schema.maxProperties}, "Object has too many properties")`;
-  }
-  return expression;
+  if (!additional?.references) return { expression, unconstrained: false };
+  const catchall = additional;
+  return withReferences(expression, [catchall], (typeOf) => {
+    const shape = properties.map(([name, property]) => `${JSON.stringify(name)}: ${typeOf(property)}`);
+    return `z.ZodObject<{ ${shape.join("; ")} }, z.core.$catchall<${typeOf(catchall)}>>`;
+  });
 };
 
 const renderArray = (
@@ -224,17 +269,17 @@ const renderArray = (
   location: string,
   stack: Set<OpenAPIV3.SchemaObject>,
   options: RenderOptions,
-): string => {
+): RenderedSchema => {
   const items = schema.items
-    ? renderSchemaInternal(referencedSchema(schema.items, `${location}.items`), `${location}.items`, stack, options).expression
-    : "z.unknown()";
-  let expression = `z.array(${items})`;
+    ? renderSchemaInternal(schema.items, `${location}.items`, stack, options)
+    : unknownSchema();
+  let expression = `z.array(${items.expression})`;
   if (schema.minItems !== undefined) expression += `.min(${schema.minItems})`;
   if (schema.maxItems !== undefined) expression += `.max(${schema.maxItems})`;
   if (schema.uniqueItems) {
     expression += `.refine((items) => new Set(items.map((item) => JSON.stringify(item))).size === items.length, "Array items must be unique")`;
   }
-  return expression;
+  return wrap(items, expression, "ZodArray");
 };
 
 const renderComposition = (
@@ -251,7 +296,7 @@ const renderComposition = (
     if (schemas.length === 0) throw new Error(`${location}.${keyword}: ${keyword} must contain at least one schema`);
     return schemas.map((member, index) =>
       renderSchemaInternal(
-        referencedSchema(member, `${location}.${keyword}[${index}]`),
+        member,
         `${location}.${keyword}[${index}]`,
         stack,
         options,
@@ -270,11 +315,24 @@ const renderComposition = (
 };
 
 const renderSchemaInternal = (
-  schema: OpenAPIV3.SchemaObject,
+  schema: Schema,
   location: string,
   stack: Set<OpenAPIV3.SchemaObject>,
   options: RenderOptions,
 ): RenderedSchema => {
+  if ("$ref" in schema) {
+    const name = options.reference?.(schema.$ref, options.binaryAsFile);
+    if (!name) throw new Error(`${location}: unresolved schema reference ${schema.$ref}`);
+    const rendered: RenderedSchema = {
+      expression: name,
+      unconstrained: false,
+      references: new Set([name]),
+      annotation: () => `typeof ${name}`,
+    };
+    const { $ref: _ref, nullable, ...sibling } = schema as OpenAPIV3.ReferenceObject & OpenAPIV3.SchemaObject;
+    const constraints = renderSchemaInternal(sibling as OpenAPIV3.SchemaObject, location, stack, options);
+    return withNullable(renderIntersection([rendered, constraints]), { nullable });
+  }
   if (stack.has(schema)) throw new Error(`${location}: circular schemas are not supported`);
   stack.add(schema);
   try {
@@ -303,11 +361,9 @@ const renderSchemaInternal = (
         expression = "z.null()";
         break;
       case "array":
-        expression = renderArray(schema as OpenAPIV3.ArraySchemaObject, location, stack, options);
-        break;
+        return withNullable(renderArray(schema as OpenAPIV3.ArraySchemaObject, location, stack, options), schema);
       case "object":
-        expression = renderObject(schema as OpenAPIV3.NonArraySchemaObject, location, stack, options);
-        break;
+        return withNullable(renderObject(schema as OpenAPIV3.NonArraySchemaObject, location, stack, options), schema);
       case undefined:
         return unknownSchema();
       default:
@@ -320,7 +376,11 @@ const renderSchemaInternal = (
 };
 
 export const renderZodSchema = (
-  schema: OpenAPIV3.SchemaObject,
+  schema: Schema,
   location = "schema",
   options: RenderOptions = {},
-): string => renderSchemaInternal(schema, location, new Set(), options).expression;
+): string => {
+  const rendered = renderSchemaInternal(schema, location, new Set(), options);
+  for (const name of rendered.references ?? []) options.eagerReference?.(name);
+  return rendered.expression;
+};

@@ -1,5 +1,13 @@
 import type { OpenAPIV3 } from "openapi-types";
 
+export type Schema = OpenAPIV3.SchemaObject | OpenAPIV3.ReferenceObject;
+
+export interface RecursiveSchema {
+  name: string;
+  schema: Schema;
+  cycle: string;
+}
+
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export type RequestBodyKind = "data" | "form" | "multipart";
@@ -10,21 +18,21 @@ export interface NormalizedParameter {
   argumentName: string;
   location: "path" | "query" | "header" | "cookie";
   required: boolean;
-  schema: OpenAPIV3.SchemaObject;
+  schema: Schema;
 }
 
 export interface NormalizedRequestBody {
   mediaType: "application/json" | "application/x-www-form-urlencoded" | "multipart/form-data";
   kind: RequestBodyKind;
   required: boolean;
-  schema: OpenAPIV3.SchemaObject;
+  schema: Schema;
 }
 
 export interface NormalizedResponse {
   status: string;
   body: ResponseBodyKind;
   mediaType?: string;
-  schema?: OpenAPIV3.SchemaObject;
+  schema?: Schema;
 }
 
 export interface NormalizedOperation {
@@ -53,6 +61,7 @@ export interface NormalizedGroup {
 export interface NormalizedApi {
   inputHash: string;
   groups: NormalizedGroup[];
+  recursiveSchemas?: ReadonlyMap<string, RecursiveSchema>;
 }
 
 export interface NormalizeOptions {

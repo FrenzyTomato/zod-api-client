@@ -1,0 +1,42 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Recursive node", "version": "1" },
+  "paths": {
+    "/tree": {
+      "post": {
+        "operationId": "tree",
+        "tags": ["node"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Node" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Wrapper" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Label": { "type": "string" },
+      "Node": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "children"],
+        "properties": {
+          "label": { "$ref": "#/components/schemas/Label" },
+          "children": { "type": "array", "items": { "$ref": "#/components/schemas/Node" } },
+          "parent": { "nullable": true, "anyOf": [{ "$ref": "#/components/schemas/Node" }, { "type": "string" }] }
+        }
+      },
+      "Wrapper": {
+        "type": "object",
+        "required": ["root"],
+        "properties": { "root": { "$ref": "#/components/schemas/Node" } }
+      }
+    }
+  }
+}

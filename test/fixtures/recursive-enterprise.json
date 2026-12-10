@@ -1,0 +1,39 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Recursive enterprise", "version": "1" },
+  "paths": {
+    "/enterprises": {
+      "get": {
+        "operationId": "getEnterprise",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Enterprise" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Enterprise": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["users"],
+        "properties": { "users": { "type": "array", "items": { "$ref": "#/components/schemas/User" } } }
+      },
+      "User": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["memberships"],
+        "properties": { "memberships": { "type": "array", "items": { "$ref": "#/components/schemas/UserMembership" } } }
+      },
+      "UserMembership": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": { "id": { "type": "integer" }, "enterprise": { "$ref": "#/components/schemas/Enterprise" } }
+      }
+    }
+  }
+}

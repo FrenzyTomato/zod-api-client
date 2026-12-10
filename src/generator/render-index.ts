@@ -7,6 +7,7 @@ export const renderIndexFile = (api: NormalizedApi): RenderedFile => {
     `export * from "./clients/${group.fileName}.js";`,
     `export * from "./schemas/${group.fileName}.js";`,
   ]);
+  if (api.recursiveSchemas?.size) exports.push('export * from "./components.js";');
   const clients = api.groups.map(
     (group) => `${JSON.stringify(group.fileName)}: new ${group.clientName}(target, options)`,
   );
