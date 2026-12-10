@@ -27,6 +27,7 @@ export interface RequestOptions<T = unknown> {
   multipart?: MultipartPayload;
   timeout?: number;
   responseSchema?: z.ZodType<T>;
+  errorSchemas?: Readonly<Partial<Record<string, z.ZodType>>>;
 }
 
 export interface PreparedRequest {
@@ -48,5 +49,6 @@ export interface ClientOptions {
   baseURL?: string;
   timeout?: number;
   validateRequests?: boolean;
+  validateErrorResponses?: boolean;
   beforeRequest?: BeforeRequest;
 }

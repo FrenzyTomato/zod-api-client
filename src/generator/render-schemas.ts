@@ -24,7 +24,8 @@ const renderParameterObject = (
     if (!parameter.required) expression += ".optional()";
     return `${JSON.stringify(parameter.name)}: ${expression}`;
   });
-  return `export const ${operation.name}${suffix}Schema = z.object({${properties.join(", ")}});`;
+  const constructor = options.objects === "strict" ? "strictObject" : "object";
+  return `export const ${operation.name}${suffix}Schema = z.${constructor}({${properties.join(", ")}});`;
 };
 
 const hasRequest = (operation: NormalizedOperation): boolean =>
@@ -78,7 +79,8 @@ const renderOperation = (operation: NormalizedOperation, options: RenderOptions)
         `body: ${operation.name}FormSchema${operation.requestBody.required ? "" : ".optional()"}`,
       );
     }
-    output.push(`export const ${operation.name}RequestSchema = z.object({${requestProperties.join(", ")}});`);
+    const constructor = options.objects === "strict" ? "strictObject" : "object";
+    output.push(`export const ${operation.name}RequestSchema = z.${constructor}({${requestProperties.join(", ")}});`);
     output.push(`export type ${operation.typeName}RequestType = z.infer<typeof ${operation.name}RequestSchema>;`);
   }
 
@@ -95,6 +97,19 @@ const renderOperation = (operation: NormalizedOperation, options: RenderOptions)
     const expression = schemas.length === 1 ? schemas[0] : `z.union([${schemas.join(", ")}])`;
     output.push(`export const ${operation.name}Schema = ${expression};`);
     output.push(`export type ${operation.typeName}Response = z.infer<typeof ${operation.name}Schema>;`);
+  }
+  if (operation.errorResponses.length > 0) {
+    const name = `${operation.name}ErrorSchemas`;
+    const properties = operation.errorResponses.map(({ status, schemas }) => {
+      const expressions = schemas.map((schema) =>
+        renderZodSchema(schema, `${operation.method} ${operation.path} error response ${status}`, options),
+      );
+      const unique = [...new Set(expressions)];
+      const expression = unique.length === 1 ? unique[0] : `z.union([${unique.join(", ")}])`;
+      return `${JSON.stringify(status)}: ${expression}`;
+    });
+    output.push(`export const ${name} = {${properties.join(", ")}};`);
+    output.push(`export type ${operation.typeName}ErrorBody = z.infer<(typeof ${name})[keyof typeof ${name}]>;`);
   }
   return output.join("\n");
 };
@@ -114,9 +129,11 @@ const containsBinary = (
   return schemaChildren(schema).some((child) => containsBinary(child, components, seen));
 };
 
-export const renderSchemaFiles = (api: NormalizedApi): RenderedFile[] => {
+export const renderSchemaFiles = (api: NormalizedApi, options: Pick<RenderOptions, "objects"> = {}): RenderedFile[] => {
   const files: RenderedFile[] = [];
   const components = api.recursiveSchemas;
+  const resolveReference = (ref: string): Schema | undefined => components?.get(ref)?.schema;
+  const schemaOptions = { ...options, resolveReference };
   if (components?.size) {
     const declarations = new Map<string, { name: string; type?: string }>();
     const declareSchema = (expression: string, type?: string): string => {
@@ -132,11 +149,12 @@ export const renderSchemaFiles = (api: NormalizedApi): RenderedFile[] => {
       const dependencies = new Set<string>();
       const location = `Recursive schema ${component.name} (${component.cycle})`;
       try {
-        const schema = "allOf" in component.schema && component.schema.allOf
+        const schema = options.objects !== "strict" && "allOf" in component.schema && component.schema.allOf
           ? mergeRecursiveAllOf(component.schema, components)
           : component.schema;
         let type = "";
         const expression = renderZodSchema(schema, component.name, {
+          ...schemaOptions,
           reference: (ref) => components.get(ref)?.exportName,
           declareSchema,
           declarationType: (annotation) => { type = `: ${annotation}`; },
@@ -200,7 +218,7 @@ ${[...helpers, ...body].join("\n\n")}
       imports.add(local === name ? name : `${name} as ${local}`);
       return local;
     };
-    const body = group.operations.map((operation) => renderOperation(operation, { reference })).join("\n\n");
+    const body = group.operations.map((operation) => renderOperation(operation, { ...schemaOptions, reference })).join("\n\n");
     const componentImport = imports.size ? `import { ${[...imports].join(", ")} } from "../components.js";\n` : "";
     const uploadImport = body.includes("z.custom<UploadFile>") ? 'import type { UploadFile } from "zod-api-client/runtime";\n' : "";
     files.push({

@@ -88,11 +88,15 @@ export class ActionBase {
     const responseURL = response.url || requestURL;
 
     if (status < 200 || status > 299) {
+      const schemas = this.#options.validateErrorResponses === false ? undefined : options.errorSchemas;
+      const schema = schemas?.[status] ?? schemas?.[`${Math.floor(status / 100)}XX`] ?? schemas?.default;
       throw new ApiHttpError({
         status,
         url: responseURL,
         headers,
-        body: parseErrorBody(rawBody, headers),
+        body: schema
+          ? parseValidatedErrorBody(rawBody, headers, status, responseURL, schema)
+          : parseErrorBody(rawBody, headers),
       });
     }
 
@@ -265,6 +269,31 @@ function parseSuccessBody(
       cause: error,
     });
   }
+}
+
+function parseValidatedErrorBody(
+  rawBody: Uint8Array,
+  headers: Record<string, string>,
+  status: number,
+  url: string,
+  schema: z.ZodType,
+): unknown {
+  const message = `HTTP ${status} error response does not match its documented schema`;
+  const text = rawBody.length === 0 ? undefined : new TextDecoder().decode(rawBody);
+  let body: unknown;
+  try {
+    if (text === undefined) throw new SyntaxError("Expected a JSON error body, but the body is empty");
+    if (!isJSONContentType(headers)) throw new TypeError("Expected a JSON content type for the error body");
+    body = JSON.parse(text);
+  } catch (cause) {
+    throw new ResponseValidationError(message, { status, url, body: text, cause });
+  }
+
+  const result = schema.safeParse(body);
+  if (!result.success) {
+    throw new ResponseValidationError(message, { status, url, body, cause: result.error });
+  }
+  return result.data;
 }
 
 function parseErrorBody(rawBody: Uint8Array, headers: Record<string, string>): unknown {

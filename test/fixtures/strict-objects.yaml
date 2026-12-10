@@ -1,0 +1,84 @@
+openapi: 3.0.3
+info: { title: Strict objects, version: "1" }
+paths:
+  /page:
+    post:
+      tags: [objects]
+      operationId: getPage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Item" }
+      responses:
+        "200":
+          description: A page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Item" } }
+                      free: { type: object, additionalProperties: true, properties: { name: { type: string } } }
+                      lookup: { type: object, additionalProperties: { type: integer } }
+                      bare: { type: object }
+                      closed: { type: object, additionalProperties: false, properties: { name: { type: string } } }
+  /conflicting:
+    get:
+      tags: [objects]
+      operationId: getConflicting
+      responses:
+        "200":
+          description: Overlapping properties
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - type: object
+                    properties: { value: { type: integer, minimum: 0 } }
+                  - type: object
+                    properties: { value: { type: integer, maximum: 9 } }
+  /non-object-sibling:
+    get:
+      tags: [objects]
+      operationId: getNonObjectSibling
+      responses:
+        "200":
+          description: Non-object sibling constraint
+          content:
+            application/json:
+              schema:
+                maxLength: 2
+                allOf:
+                  - type: object
+                    properties: { id: { type: string } }
+  /tree:
+    get:
+      tags: [objects]
+      operationId: getTree
+      responses:
+        "200":
+          description: Recursive object
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tree" }
+components:
+  schemas:
+    Page:
+      type: object
+      required: [total]
+      properties: { total: { type: integer } }
+    Item:
+      type: object
+      required: [id]
+      properties: { id: { type: string } }
+    Tree:
+      type: object
+      nullable: true
+      required: [id]
+      properties:
+        id: { type: string }
+        child: { $ref: "#/components/schemas/Tree" }

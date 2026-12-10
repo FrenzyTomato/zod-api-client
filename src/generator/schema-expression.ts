@@ -1,5 +1,7 @@
 import type { OpenAPIV3 } from "openapi-types";
+import type { ObjectMode } from "../config/types.js";
 import type { Schema } from "../openapi/types.js";
+import { tryMergeObjectAllOf } from "./merge-recursive-all-of.js";
 
 interface RenderedSchema {
   expression: string;
@@ -87,6 +89,8 @@ const renderConstant = (value: unknown, location: string): string => {
 };
 
 export interface RenderOptions {
+  objects?: ObjectMode;
+  resolveReference?: (ref: string) => Schema | undefined;
   binaryAsFile?: boolean;
   reference?: (ref: string, binaryAsFile?: boolean) => string | undefined;
   // Only component declarations can have type inference cycles.
@@ -231,7 +235,9 @@ const renderObject = (
   const fields = splitShape ? options.declareSchema!(`{${shape.join(", ")}}`) : `{${shape.join(", ")}}`;
   let expression = `z.object(${fields})`;
   let additional: RenderedSchema | undefined;
-  if (schema.additionalProperties === false) {
+  const strict = schema.additionalProperties === false ||
+    (options.objects === "strict" && schema.additionalProperties === undefined && schema.properties !== undefined);
+  if (strict) {
     expression = hasGetters ? `z.strictObject(${fields})` : `${expression}.strict()`;
   } else if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
     additional = renderSchemaInternal(schema.additionalProperties, `${location}.additionalProperties`, stack, options);
@@ -251,7 +257,7 @@ const renderObject = (
   if (schema.minProperties !== undefined) expression += check(`>= ${schema.minProperties}`, "Object has too few properties");
   if (schema.maxProperties !== undefined) expression += check(`<= ${schema.maxProperties}`, "Object has too many properties");
   if (splitShape) {
-    const config = additional ? `$catchall<${typeOf(additional)}>` : schema.additionalProperties === false ? "$strict" : "$loose";
+    const config = additional ? `$catchall<${typeOf(additional)}>` : strict ? "$strict" : "$loose";
     const type = `z.ZodObject<typeof ${fields}, z.core.${config}>`;
     if (stack.size === 1) {
       options.declarationType?.(schema.nullable ? `z.ZodNullable<${type}>` : type);
@@ -342,7 +348,16 @@ const renderSchemaInternal = (
   try {
     if (schema.not) throw new Error(`${location}: not schemas are not supported`);
 
-    const composition = renderComposition(schema, location, stack, options);
+    if (schema.allOf && options.objects === "strict") {
+      const merged = tryMergeObjectAllOf(schema, (ref) => options.resolveReference?.(ref), true);
+      if (merged) return withNullable(renderObject(merged, location, stack, options), merged);
+    }
+    const composition = renderComposition(
+      schema,
+      location,
+      stack,
+      schema.allOf && options.objects === "strict" ? { ...options, objects: "loose" } : options,
+    );
     if (composition) return withNullable(composition, schema);
     if (schema.enum) return withNullable(renderEnum(schema.enum, `${location}.enum`), schema);
 

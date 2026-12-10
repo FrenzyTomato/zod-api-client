@@ -8,6 +8,7 @@ import type {
   HttpMethod,
   NormalizeOptions,
   NormalizedApi,
+  NormalizedErrorResponse,
   NormalizedGroup,
   NormalizedOperation,
   NormalizedParameter,
@@ -282,6 +283,27 @@ const normalizeResponses = (
   return normalized;
 };
 
+const normalizeErrorResponses = (
+  responses: OpenAPIV3.ResponsesObject,
+  label: string,
+  recursive: ReadonlyMap<string, RecursiveSchema>,
+): NormalizedErrorResponse[] => {
+  const byStatus = new Map<string, Schema[]>();
+  for (const [status, value] of Object.entries(responses)) {
+    const key = /^default$/i.test(status) ? "default" : status.toUpperCase();
+    if (key !== "default" && !/^[1345](?:\d{2}|XX)$/.test(key)) continue;
+    if (!value || typeof value !== "object" || "$ref" in value) continue;
+    for (const [mediaType, media] of Object.entries(value.content ?? {})) {
+      if (!media?.schema || responseKind(mediaType) !== "json") continue;
+      const schema = asSchema(media.schema, `${label} response ${status} ${mediaType}`, recursive);
+      const schemas = byStatus.get(key);
+      if (schemas) schemas.push(schema);
+      else byStatus.set(key, [schema]);
+    }
+  }
+  return [...byStatus].map(([status, schemas]) => ({ status, schemas }));
+};
+
 const makeOperationName = (operation: OpenAPIV3.OperationObject, method: string, path: string): string => {
   const fallback = `${method} ${path}`;
   if (operation.operationId) return toCamelCase(operation.operationId, fallback);
@@ -334,6 +356,10 @@ const generatedSymbols = (
   if (bodyResponses.length > 0) {
     valueSuffixes.push("Schema");
     typeSuffixes.push("Response");
+  }
+  if (operation.errorResponses.length > 0) {
+    valueSuffixes.push("ErrorSchemas");
+    typeSuffixes.push("ErrorBody");
   }
   symbols.push(
     ...valueSuffixes.map((suffix) => ({ kind: "schema value" as const, name: `${operation.name}${suffix}` })),
@@ -403,6 +429,7 @@ const reachableRecursiveSchemas = (
     }
     if (operation.requestBody) visit(operation.requestBody.schema);
     for (const response of operation.responses) if (response.schema) visit(response.schema);
+    for (const response of operation.errorResponses) for (const schema of response.schemas) visit(schema);
   }
   return new Map([...recursive].filter(([ref]) => reachable.has(ref)));
 };
@@ -481,6 +508,7 @@ export const normalizeOpenApiDocument = (
         parameters: byLocation,
         requestBody,
         responses: normalizeResponses(operation.responses, label, recursive),
+        errorResponses: normalizeErrorResponses(operation.responses, label, recursive),
       });
     }
   }

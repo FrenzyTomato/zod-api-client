@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { createJiti } from "jiti";
 
-import type { CliConfigOverrides, ResolvedConfig, ZodClientGeneratorConfig } from "./types.js";
+import type { CliConfigOverrides, ObjectMode, ResolvedConfig, ZodClientGeneratorConfig } from "./types.js";
 
 export const CONFIG_FILE_NAME = "zod-api-client.config.ts";
 
@@ -43,6 +43,13 @@ const booleanValue = (value: unknown, field: string, sourcePath?: string): boole
   return value;
 };
 
+const objectMode = (value: unknown, sourcePath?: string): ObjectMode => {
+  if (value !== "loose" && value !== "strict") {
+    throw new ConfigurationError(`${sourceName(sourcePath)}: field "objects" must be "loose" or "strict"`);
+  }
+  return value;
+};
+
 const validateHar = (value: unknown, sourcePath?: string): { hosts?: string[] } => {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ConfigurationError(`${sourceName(sourcePath)}: field "har" must be an object`);
@@ -62,7 +69,7 @@ const validateConfig = (value: unknown, sourcePath?: string): ZodClientGenerator
   }
 
   const input = value as Record<string, unknown>;
-  const allowedKeys = new Set(["input", "output", "paths", "ignoreHeaders", "strict", "har"]);
+  const allowedKeys = new Set(["input", "output", "paths", "ignoreHeaders", "strict", "objects", "har"]);
   for (const key of Object.keys(input)) {
     if (!allowedKeys.has(key)) {
       throw new ConfigurationError(`${sourceName(sourcePath)}: unknown configuration field "${key}"`);
@@ -77,6 +84,7 @@ const validateConfig = (value: unknown, sourcePath?: string): ZodClientGenerator
       ? {}
       : { ignoreHeaders: stringArray(input.ignoreHeaders, "ignoreHeaders", sourcePath) }),
     ...(input.strict === undefined ? {} : { strict: booleanValue(input.strict, "strict", sourcePath) }),
+    ...(input.objects === undefined ? {} : { objects: objectMode(input.objects, sourcePath) }),
     ...(input.har === undefined ? {} : { har: validateHar(input.har, sourcePath) }),
   };
 };
@@ -163,6 +171,7 @@ export const resolveConfig = async (options: {
     paths: overrides.paths ?? loaded.config.paths,
     ignoreHeaders: overrides.ignoreHeaders ?? loaded.config.ignoreHeaders ?? [],
     strict: overrides.strict ?? loaded.config.strict,
+    objects: overrides.objects ?? loaded.config.objects ?? "loose",
     har: loaded.config.har,
   };
 };

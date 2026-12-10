@@ -39,6 +39,11 @@ export interface NormalizedResponse {
   schema?: Schema;
 }
 
+export interface NormalizedErrorResponse {
+  status: string;
+  schemas: Schema[];
+}
+
 export interface NormalizedOperation {
   method: HttpMethod;
   path: string;
@@ -53,6 +58,7 @@ export interface NormalizedOperation {
   };
   requestBody?: NormalizedRequestBody;
   responses: NormalizedResponse[];
+  errorResponses: NormalizedErrorResponse[];
 }
 
 export interface NormalizedGroup {

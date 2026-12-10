@@ -96,8 +96,10 @@ Regenerate whenever the API document changes. Don't edit the generated folder by
 
 Both sides of a call are checked against the schemas from your API document:
 
-- **Responses** are always validated at runtime.
+- **Successful responses** are validated at runtime. Documented JSON error responses are also validated by default. Set `validateErrorResponses: false` to skip error-body validation.
 - **Requests** are type-checked by TypeScript as you write them. With the `validateRequests: true` client option, they're also validated at runtime before anything is sent.
+
+Use `--strict-objects` or set `objects: "strict"` to reject undeclared fields in request and response objects with defined properties. Explicit `additionalProperties` rules still apply, and bare objects stay loose. Compatible `allOf` object members are combined before applying strictness. Incompatible members use the usual intersection, with loose defaults.
 
 ```ts
 import { ZodError } from "zod";
@@ -239,7 +241,7 @@ const describePet = (pet: Pet) => `${pet.name} the ${pet.species}`;
 const fixture = PetsSchema.getPetSchema.parse(JSON.parse(readFileSync("pet.json", "utf8")));
 ```
 
-Request types are `<Operation>RequestType`, response types are `<Operation>Response`, and the Zod schemas are `<operation>Schema` (response) and `<operation>RequestSchema` (request).
+Request types are `<Operation>RequestType`, response types are `<Operation>Response`, and the Zod schemas are `<operation>Schema` (response) and `<operation>RequestSchema` (request). Operations with documented JSON errors also export `<operation>ErrorSchemas` and the inferred `<Operation>ErrorBody` union in the same namespace.
 
 ### Errors
 
@@ -250,16 +252,16 @@ try {
   await api.pets.getPet(999);
 } catch (error) {
   if (error instanceof ApiHttpError) {
-    console.log(error.status, error.body); // non-2xx response; body is parsed JSON when possible
+    console.log(error.status, error.body); // non-2xx status and its parsed body
   }
   if (error instanceof ResponseValidationError) {
-    console.log(error.issues); // 2xx response that didn't match its schema: the failing fields
+    console.log(error.issues ?? error.cause); // schema issues or a body parsing error
   }
 }
 ```
 
-- `ApiHttpError` is thrown for any non-2xx status. It has `status`, `url`, `headers` and `body`.
-- `ResponseValidationError` is thrown when a successful response doesn't match its schema or isn't valid JSON. It has `status`, `url`, `body`, `issues` (the failing fields) and `cause` (the Zod error).
+- `ApiHttpError` has `status`, `url`, `headers` and `body`. For a non-2xx status, the client checks for a documented JSON schema by exact status, then range such as `4XX`, then `default`. A matching body is parsed by the schema and attached to the error. When there is no applicable schema or validation is disabled, the client parses JSON when possible and otherwise keeps the response text.
+- `ResponseValidationError` is thrown when a successful or documented JSON error response fails validation. Empty, non-JSON or malformed JSON error bodies also fail when a JSON schema applies. The error includes `status`, `url`, `body`, `cause` and the Zod `issues` when available.
 
 In a test:
 
@@ -287,6 +289,7 @@ const api = createApiClient(request, {
 | `baseURL` | Prefix for every request. A path prefix such as `/v1` is kept. |
 | `timeout` | Request timeout in milliseconds. |
 | `validateRequests` | Also validate requests before sending. Off by default, so negative tests can send invalid input on purpose. |
+| `validateErrorResponses` | Validate non-2xx bodies against documented JSON error schemas. Defaults to `true`. |
 | `beforeRequest` | Hook to change a request before it's sent, e.g. to add auth or idempotency headers. |
 
 ## Configuration
@@ -313,6 +316,7 @@ export default defineConfig({
 | `paths` | all | Only generate these API paths. |
 | `ignoreHeaders` | none | Header parameters to leave out of generated requests (case-insensitive). |
 | `strict` | `true` | With `false`, endpoints the generator can't handle are skipped and reported instead of failing the run. |
+| `objects` | `"loose"` | Set to `"strict"` to reject undeclared fields on objects with defined properties and no explicit `additionalProperties` rule. |
 | `har.hosts` | all | For HAR input, only use requests to these hosts, dropping analytics and CDN noise. |
 
 ## CLI
@@ -327,6 +331,7 @@ npx zod-api-client generate [api-document] [options]
     --path <api-path>        Generate one API path (repeatable)
     --ignore-header <name>   Omit one request header (repeatable)
     --lenient                Skip unsupported operations instead of failing
+    --strict-objects         Reject undeclared object fields by default
 -h, --help                   Show help
 -v, --version                Show the package version
 ```

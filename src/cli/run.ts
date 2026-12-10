@@ -15,6 +15,7 @@ Options:
       --path <api-path>        Generate one API path (repeatable)
       --ignore-header <name>   Omit one request header (repeatable)
       --lenient                Skip unsupported operations instead of failing
+      --strict-objects         Reject undeclared object fields by default
   -h, --help                   Show this help
   -v, --version                Show the package version
 `;
@@ -47,6 +48,7 @@ export const parseCliArguments = (
       path: { type: "string", multiple: true },
       "ignore-header": { type: "string", multiple: true },
       lenient: { type: "boolean" },
+      "strict-objects": { type: "boolean" },
       help: { type: "boolean", short: "h" },
       version: { type: "boolean", short: "v" },
     },
@@ -84,6 +86,7 @@ export const parseCliArguments = (
       ...(paths === undefined ? {} : { paths }),
       ...(ignoreHeaders === undefined ? {} : { ignoreHeaders }),
       ...(parsed.values.lenient === true ? { strict: false } : {}),
+      ...(parsed.values["strict-objects"] === true ? { objects: "strict" } : {}),
     },
     help: parsed.values.help === true,
     version: parsed.values.version === true,
