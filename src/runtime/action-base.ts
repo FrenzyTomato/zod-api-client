@@ -181,14 +181,17 @@ function serializeParams(
       if (style.style !== "form" && !Array.isArray(value)) {
         throw new TypeError(`Query parameter ${name} cannot serialize an object with style ${style.style}`);
       }
+      // A nested value would be stringified into text that collides with the delimiter.
+      const primitive = (item: unknown, position: string): unknown => {
+        if (item !== null && typeof item === "object") {
+          throw new TypeError(`Query parameter ${name} cannot serialize the object or array ${position}`);
+        }
+        return item;
+      };
       const items = Array.isArray(value)
-        ? value
-        : Object.entries(value).flatMap(([key, item]) => {
-            if (item !== null && typeof item === "object") {
-              throw new TypeError(`Query parameter ${name} cannot serialize the object or array value of key ${key}`);
-            }
-            return item === undefined || item === null ? [] : [key, item];
-          });
+        ? value.map((item, index) => primitive(item, `item at index ${index}`))
+        : Object.entries(value).flatMap(([key, item]) =>
+            item === undefined || item === null ? [] : [key, primitive(item, `value of key ${key}`)]);
       if (items.length > 0) {
         encoded.push(`${encodeQueryComponent(name)}=${items.map(encodeQueryComponent).join(DELIMITERS[style.style])}`);
       }

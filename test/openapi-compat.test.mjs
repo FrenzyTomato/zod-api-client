@@ -245,6 +245,13 @@ test("object query parameters reject untyped additional properties", async (cont
       return true;
     });
   }
+  for (const [style, item] of [["form", { nested: 1 }], ["pipeDelimited", ["b", "c"]]]) {
+    const params = { ids: ["a", item] };
+    await assert.rejects(api.get("/q", { params, querySerialization: { ids: { style, explode: false } } }), {
+      name: "TypeError",
+      message: "Query parameter ids cannot serialize the object or array item at index 1",
+    });
+  }
   assert.deepEqual(transport.urls, []);
   await api.get("/q", { params: { color: { R: 1, G: null, B: undefined } }, querySerialization: { color: form } });
   assert.deepEqual(transport.urls, ["https://example.test/q?color=R,1"]);
